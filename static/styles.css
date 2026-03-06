@@ -1,0 +1,97 @@
+/* --- THEME VARIABLES --- */
+:root {
+  --bg: #ffffff;
+  --text: #0d0d0d;
+  --muted-text: #333;
+  --card-bg: #f2f2f2;
+  --border: #c9c9c9;
+  --link: #0a66c2;
+  --link-hover: #084a8f;
+  --btn-bg: #0a66c2;
+  --btn-bg-hover: #084a8f;
+  --grid-dark: #d6d6d6; /* light mode fallback */
+}
+
+.dark {
+  --bg: #121212;
+  --text: #e6e6e6;
+  --muted-text: #c9c9c9;
+  --card-bg: #1e1e1e;
+  --border: #3a3a3a;
+  --link: #7abaff;
+  --link-hover: #a1d0ff;
+  --btn-bg: #2d6cdf;
+  --btn-bg-hover: #2251aa;
+  --grid-dark: #2a2a2a;
+}
+
+/* --- GLOBAL --- */
+body {
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  margin: 20px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* --- NAV --- */
+nav {
+  margin-bottom: 20px;
+  background: var(--card-bg);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+nav a {
+  margin-right: 20px;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--link);
+}
+nav a:hover { color: var(--link-hover); }
+
+/* --- HEADINGS --- */
+h2, h3 { color: var(--text); }
+
+/* --- TABLES --- */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+table th, table td {
+  border-bottom: 1px solid var(--border);
+  padding: 10px;
+  color: var(--text);
+}
+table th {
+  background: color-mix(in srgb, var(--card-bg) 85%, var(--text) 15%);
+}
+
+/* --- FORMS --- */
+input, select {
+  padding: 8px 10px;
+  margin: 8px 8px 8px 0;
+  width: 260px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+button {
+  padding: 8px 12px;
+  background: var(--btn-bg);
+  color: #fff;
+  border: 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+button:hover { background: var(--btn-bg-hover); }
+
+#result { font-weight: 700; margin-top: 10px; }
+
+/* --- CHART CONTAINERS --- */
+.chart-wrap { height: 400px; }
