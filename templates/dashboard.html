@@ -1,0 +1,152 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<h2>Your Learning Metrics</h2>
+
+<h3>Score Over Time (%)</h3>
+<div class="chart-wrap">
+    <canvas id="scoreChart"></canvas>
+</div>
+
+<h3>Words Learned Per Day</h3>
+<div class="chart-wrap">
+    <canvas id="learnedChart"></canvas>
+</div>
+
+<script>
+const scoreData = {{ score_data | tojson }};
+const learnedData = {{ learned_data | tojson }};
+
+// Helper to read CSS theme variables
+function cssVar(name) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+
+// Dynamic colors based on theme
+const textColor = cssVar('--text');
+const gridColor = cssVar('--grid-dark');
+const cardBg = cssVar('--card-bg');
+
+// Register plugin to set canvas background according to theme
+Chart.register({
+    id: 'chartBackground',
+    beforeDraw(chart) {
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.fillStyle = cardBg;
+        ctx.fillRect(0, 0, chart.width, chart.height);
+        ctx.restore();
+    }
+});
+
+// -----------------------
+// SCORE CHART
+// -----------------------
+const scoreCtx = document.getElementById('scoreChart').getContext('2d');
+const scoreChart = new Chart(scoreCtx, {
+    type: 'line',
+    data: {
+        labels: scoreData.map(r => r[0]),
+        datasets: [{
+            label: "Score (%)",
+            data: scoreData.map(r => r[1]),
+            borderColor: "rgb(0,122,255)",
+            backgroundColor: "rgba(0,122,255,0.25)",
+            fill: true,
+            tension: 0.25
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+            legend: {
+                labels: { color: textColor }
+            },
+            tooltip: {
+                backgroundColor: cardBg,
+                titleColor: textColor,
+                bodyColor: textColor,
+                borderColor: gridColor,
+                borderWidth: 1
+            },
+            zoom: {
+                zoom: {
+                    wheel: { enabled: true },
+                    pinch: { enabled: true },
+                    mode: 'x'
+                },
+                pan: {
+                    enabled: true,
+                    mode: 'x'
+                }
+            }
+        },
+        scales: {
+            x: {
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+            },
+            y: {
+                beginAtZero: true,
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+            }
+        }
+    }
+});
+
+// -----------------------
+// WORDS LEARNED CHART
+// -----------------------
+const learnedCtx = document.getElementById('learnedChart').getContext('2d');
+const learnedChart = new Chart(learnedCtx, {
+    type: 'bar',
+    data: {
+        labels: learnedData.map(r => r[0]),
+        datasets: [{
+            label: "Words Learned",
+            data: learnedData.map(r => r[1]),
+            backgroundColor: "rgba(76,175,80,0.8)"
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+            legend: { labels: { color: textColor } },
+            tooltip: {
+                backgroundColor: cardBg,
+                titleColor: textColor,
+                bodyColor: textColor,
+                borderColor: gridColor,
+                borderWidth: 1
+            },
+            zoom: {
+                zoom: {
+                    wheel: { enabled: true },
+                    pinch: { enabled: true },
+                    mode: 'x'
+                },
+                pan: {
+                    enabled: true,
+                    mode: 'x'
+                }
+            }
+        },
+        scales: {
+            x: {
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+            },
+            y: {
+                beginAtZero: true,
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+            }
+        }
+    }
+});
+</script>
+
+{% endblock %}
