@@ -1,0 +1,33 @@
+version: "3.9"
+
+services:
+  db:
+    build: ./postgres
+    container_name: spanishtrainer-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: spanish
+      POSTGRES_PASSWORD: mypassword
+      POSTGRES_DB: spanishdb
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d  # ★ Auto-run SQL on first start
+      # - ./00-fix-permissions.sh:/docker-entrypoint-initdb.d/00-fix-permissions.sh
+    ports:
+      - "5432:5432"
+
+  app:
+    build: .
+    container_name: spanishtrainer-app
+    restart: unless-stopped
+    volumes:
+      - .:/app
+    ports:
+      - "5000:5000"
+    environment:
+      DATABASE_URL: postgresql://spanish:mypassword@db:5432/spanishdb
+    depends_on:
+      - db
+
+volumes:
+  db_data:
