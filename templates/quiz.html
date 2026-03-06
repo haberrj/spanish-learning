@@ -1,0 +1,80 @@
+{% extends "layout.html" %}
+{% block content %}
+<h2>Quiz</h2>
+
+<!-- Start / Restart form -->
+<form method="GET" action="/quiz" style="margin-bottom:12px;">
+  <input type="hidden" name="start" value="1">
+  <label>Mode:</label>
+  <select name="mode">
+    <option value="es-en" {% if mode == "es-en" %}selected{% endif %}>Spanish → English</option>
+    <option value="en-es" {% if mode == "en-es" %}selected{% endif %}>English → Spanish</option>
+  </select>
+
+  <label>Max rank:</label>
+  <input name="max_rank" type="number" placeholder="e.g. 500" value="{{ max_rank if max_rank else '' }}">
+
+  <label>Questions:</label>
+  <input name="questions" type="number" placeholder="e.g. 10" value="{{ questions if questions else '' }}">
+
+  <button type="submit">Start / Restart</button>
+</form>
+
+<!-- Progress -->
+<p><strong>Question {{ index + 1 }} / {{ total }}</strong></p>
+
+<p>Translate the following word:</p>
+<h3>{{ question }}</h3>
+
+<input type="hidden" id="word_id" value="{{ word_id }}">
+<input id="answer" placeholder="Translation">
+
+<button id="submitBtn" onclick="submitAnswer()">Submit</button>
+
+<p id="result"></p>
+
+<script>
+const answerInput = document.getElementById('answer');
+answerInput.focus();
+answerInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    document.getElementById('submitBtn').click();
+  }
+});
+
+function submitAnswer() {
+  fetch("/quiz", {
+    method: "POST",
+    headers: {"Content-Type": "application/x-www-form-urlencoded"},
+    body: "word_id=" + encodeURIComponent(document.getElementById("word_id").value) +
+          "&answer=" + encodeURIComponent(answerInput.value)
+  })
+  .then(r => r.json())
+  .then(data => {
+    if (data.error) {
+      document.getElementById("result").textContent = "⚠ " + data.error;
+      return;
+    }
+    if (data.correct) {
+      document.getElementById("result").textContent = "✅ Correct!";
+    } else {
+      document.getElementById("result").textContent = "❌ Wrong! Correct answer: " + data.correct_answer;
+    }
+    
+    setTimeout(() => {
+      if (data.finished) {
+        // Show results page (server will detect finished state now)
+        window.location.href = "/quiz?continue=1";
+        // If you prefer to auto-restart instead of showing results, use:
+        // window.location.href = "/quiz?start=1";
+      } else {
+        // Next question (no reload of ?start=1)
+        window.location.href = "/quiz?continue=1";
+      }
+    }, 900);
+
+  });
+}
+</script>
+{% endblock %}

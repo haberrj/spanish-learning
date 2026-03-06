@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+
+{% block content %}
+
+<h2>Quiz Results</h2>
+
+<p><strong>Correct:</strong> {{ correct }} / {{ total }}</p>
+
+<a href="/quiz?start=1">
+    <button>Start New Quiz</button>
+</a>
+
+{% endblock %}

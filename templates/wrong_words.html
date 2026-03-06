@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block content %}
+<h2>Your Weakest Words</h2>
+
+<table>
+<tr><th>Spanish</th><th>English</th><th>Wrong Count</th></tr>
+{% for s, e, c in words %}
+<tr>
+    <td>{{s}}</td>
+    <td>{{e}}</td>
+    <td>{{c}}</td>
+</tr>
+{% endfor %}
+</table>
+
+{% endblock %}
