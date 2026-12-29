@@ -2,12 +2,11 @@ import math
 import uuid
 from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as PasswordError
 from django.db import transaction
-from django.db.models import Sum, Count
+from django.db.models import Count, Sum
 from django.db.models.functions import TruncDate
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
@@ -18,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from . import ai, tutor
+from . import ai, tutor, watchdog
 from . import learning as learn
 from .content import BANK, SKILLS
 from .models import Attempt, Conversation, Mastery, Note, Profile, Run, Usage
@@ -129,6 +128,8 @@ def state(request):
         "-updated"
     )
     cfg = learn.prefs(p)
+    plans = watchdog.routes()
+    capabilities = {task: plan.primary is not None for task, plan in plans.items()}
     return Response(
         dict(
             name=user.first_name or user.username,
@@ -155,7 +156,8 @@ def state(request):
             count=attempts.count(),
             history=list(attempts[:250]),
             mastery=due,
-            speech=bool(settings.SPEECH_MODEL),
+            speech=capabilities["speech"],
+            capabilities=capabilities,
             notes=list(notes(user)),
             resume=learn.public(resume) if resume else None,
             tests=list(
@@ -168,8 +170,8 @@ def state(request):
             topics=[
                 {k: s[k] for k in ("topic", "level", "tip", "passage")} for s in BANK
             ],
-            ai=bool(settings.AI_MODEL),
-            transcribe=bool(settings.TRANSCRIBE_MODEL),
+            ai=capabilities["conversation"],
+            transcribe=capabilities["transcription"],
             usage=Usage.objects.filter(user=user, created__date=today).count(),
             limit=p.daily_limit,
             news=list(tutor.stories().values("id", "title", "published", "url")[:20]),

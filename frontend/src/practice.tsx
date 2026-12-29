@@ -28,7 +28,7 @@ export function Practice({ lessons }: { lessons: boolean }) {
     [rank, setRank] = useState("500"),
     [direction, setDirection] = useState("en-es"),
     [prompt, setPrompt] = useState("");
-  const [open, setOpen] = useState(s.ai);
+  const [open, setOpen] = useState(s.capabilities.correction);
   const [focus, focusOn] = useState(""),
     [skill, setSkill] = useState("reading");
   if (lessons)
@@ -79,7 +79,7 @@ export function Practice({ lessons }: { lessons: boolean }) {
         </button>
       </Title>
       <div className="stack">
-        {s.ai && (
+        {s.capabilities.correction && (
           <label className="row">
             <input
               type="checkbox"
@@ -160,7 +160,7 @@ export function Practice({ lessons }: { lessons: boolean }) {
               />
             </label>
             <small>
-              {s.ai
+              {s.capabilities.correction
                 ? "Receive AI feedback on your entry."
                 : "Keep a personal writing history. AI feedback is off."}
             </small>
@@ -169,7 +169,7 @@ export function Practice({ lessons }: { lessons: boolean }) {
             </button>
           </section>
         </div>
-        {s.ai && (
+        {s.capabilities.exercise && (
           <section className="card stack">
             <h2>Personalized exercise</h2>
             <div className="grid2">
@@ -190,8 +190,11 @@ export function Practice({ lessons }: { lessons: boolean }) {
               </label>
             </div>
             <small>
-              AI practice builds mastery and XP. Level tests use the curated
-              question bank.
+              {s.capabilities.correction ||
+              skill === "reading" ||
+              skill === "listening"
+                ? "AI practice builds mastery and XP. Level tests use the curated question bank."
+                : "You can generate a prompt and save your response. AI corrections are off."}
             </small>
             <button
               onClick={() => start({ skill, topic: focus, generate: true })}
@@ -229,7 +232,7 @@ export function Review() {
                 className={m.ready ? "" : "light"}
                 onClick={() =>
                   start(
-                    match || s.ai
+                    match || s.capabilities.exercise
                       ? { skill: m.skill, topic: m.topic }
                       : {
                           skill: "journal",
@@ -298,7 +301,7 @@ export function Tests() {
         )}
         <div className="notice">
           These are unofficial CEFR estimates.{" "}
-          {s.ai
+          {s.capabilities.assessment
             ? "A model reviews written and spoken responses."
             : "Guided mode checks specific words and comprehension. Connect AI for open-ended assessment."}{" "}
           Speaking requires a microphone and checks your transcript, not your

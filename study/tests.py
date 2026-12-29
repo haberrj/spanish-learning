@@ -4,8 +4,9 @@ from unittest.mock import patch
 
 import httpx
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings, Client
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -21,6 +22,8 @@ from .models import Attempt, Conversation, Mastery, Note, Profile, Run, Story, U
 )
 class StudyTests(TestCase):
     def setUp(self):
+        # The API throttle cache outlives each rolled-back test user.
+        cache.clear()
         self.ana = User.objects.create_user("ana", password="testpassword")
         self.p = Profile.objects.create(user=self.ana)
         self.other = User.objects.create_user("other")
@@ -187,7 +190,7 @@ class StudyTests(TestCase):
         )
 
     @override_settings(AI_MODEL="fixture")
-    @patch("study.ai.httpx.post")
+    @patch("study.watchdog.httpx.post")
     def test_confirmed_memory_only(self, mock):
         mock.return_value = self.output({"reply": "¡Hola!", "memory": "Likes cooking"})
         chat = self.post("chat", mode="Follow")
@@ -209,7 +212,7 @@ class StudyTests(TestCase):
         self.post("note", id=note.id, delete=True, status=404)
 
     @override_settings(AI_MODEL="fixture")
-    @patch("study.ai.httpx.post")
+    @patch("study.watchdog.httpx.post")
     def test_grading_is_bounded_and_retryable(self, mock):
         mock.return_value = self.output(
             {"score": 91, "reliable": True, "explanation": "Bad scale"}
@@ -228,7 +231,7 @@ class StudyTests(TestCase):
         self.assertEqual(mock.call_count, 2)
 
     @override_settings(TRANSCRIBE_MODEL="fixture")
-    @patch("study.ai.httpx.post")
+    @patch("study.watchdog.httpx.post")
     def test_voice_provider(self, mock):
         mock.return_value = httpx.Response(
             200,
@@ -236,13 +239,12 @@ class StudyTests(TestCase):
             json={"text": "Buenos días."},
         )
         upload = SimpleUploadedFile("audio.webm", b"fixture", content_type="audio/webm")
-        self.assertEqual(
-            self.client.post("/api/transcribe", {"file": upload}).json()["text"],
-            "Buenos días.",
-        )
+        res = self.client.post("/api/transcribe", {"file": upload})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["text"], "Buenos días.")
 
     @override_settings(AI_MODEL="fixture")
-    @patch("study.ai.httpx.post")
+    @patch("study.watchdog.httpx.post")
     def test_ai_review_and_held_out_assessments(self, mock):
         mock.return_value = self.output(
             {
@@ -264,11 +266,13 @@ class StudyTests(TestCase):
         self.post("start", skill="reading", generate=True, status=503)
 
     @override_settings(SPEECH_MODEL="fixture")
-    @patch("study.ai.httpx.post")
+    @patch("study.watchdog.httpx.post")
     def test_synthesis(self, mock):
         mock.return_value = httpx.Response(
-            200, request=httpx.Request("POST", "https://example.org"), content=b"audio"
+            200,
+            request=httpx.Request("POST", "https://example.org"),
+            content=b"ID3audio",
         )
-        self.assertEqual(self.post("speech", text="Hola")["audio"], "YXVkaW8=")
+        self.assertEqual(self.post("speech", text="Hola")["audio"], "SUQzYXVkaW8=")
         self.post("speech", text="", status=400)
         self.assertEqual(mock.call_count, 1)

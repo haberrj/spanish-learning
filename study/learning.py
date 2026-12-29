@@ -2,14 +2,13 @@ import math
 import unicodedata
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import ai
-from .content import BANDS, SKILLS, BANK, exercise, vocabulary
-from .models import Attempt, Mastery, Profile, Run
+from . import ai, watchdog
+from .content import BANK, SKILLS, exercise, vocabulary
+from .models import Attempt, Mastery, Profile, Run, Task
 
 DEFAULTS = dict(
     dialect="es-MX",
@@ -76,7 +75,11 @@ def choose(run, p):
     lev = clamp(math.floor(run.estimates[skill]))
     used = Attempt.objects.filter(run=run).values_list("item", flat=True)
     return exercise(
-        p.user, skill, lev, production=bool(settings.AI_MODEL), exclude=set(used)
+        p.user,
+        skill,
+        lev,
+        production=watchdog.enabled(Task.ASSESSMENT),
+        exclude=set(used),
     )
 
 
@@ -107,10 +110,11 @@ def start(p, data):
         lev = difficulty(p, skill)
         topic = str(data.get("topic", ""))[:100]
         custom = topic and not any(s["topic"] == topic for s in BANK)
-        if (
-            skill in SKILLS
-            and settings.AI_MODEL
-            and (data.get("generate") is True or custom)
+        generate = data.get("generate") is True
+        if generate and (skill not in SKILLS or not watchdog.enabled(Task.EXERCISE)):
+            raise ValidationError("AI exercise generation is unavailable.")
+        if skill in SKILLS and (
+            generate or (custom and watchdog.enabled(Task.EXERCISE))
         ):
             q = ai.personalized(
                 p.user, skill, lev, topic or "Everyday conversation", prefs(p)
@@ -138,7 +142,8 @@ def start(p, data):
                 skill,
                 lev,
                 topic,
-                production=data.get("open") is True and bool(settings.AI_MODEL),
+                production=data.get("open") is True
+                and watchdog.enabled(Task.CORRECTION),
             )
         run = Run(user=p.user, mode=mode, sequence=[skill], current=q)
     run.save()
@@ -151,13 +156,17 @@ def normalize(text):
     )
 
 
-def evaluate(user, q, answer):
+def evaluate(user, q, answer, *, assessment):
     if q.get("open"):
-        if not settings.AI_MODEL and q.get("journal"):
+        if (
+            not assessment
+            and not watchdog.enabled(Task.CORRECTION)
+            and (q.get("journal") or q.get("generated"))
+        ):
             return None, dict(
                 explanation="Saved to your history for comparison. Connect a model for writing feedback."
             )
-        return ai.grade(user, {**q, "level": BANDS[q["level"]]}, answer)
+        return ai.grade(user, q, answer, assessment=assessment)
     correct = normalize(answer) in [normalize(a) for a in q["answers"]]
     return float(correct), dict(
         correction="" if correct else " / ".join(q["answers"]), explanation=q["tip"]
@@ -206,20 +215,20 @@ def submit(user, run, data):
     if run.finished or run.cancelled or data.get("position") != run.cursor:
         raise ValidationError("This question is no longer active.")
     q = run.current
-    score, fb = evaluate(user, q, answer)
+    assisted = data.get("assisted") is True or (
+        q["skill"] == "speaking" and data.get("voice") is not True
+    )
+    if assisted and run.mode != "practice":
+        raise ValidationError(
+            "Use the microphone for speaking tests. You can take a single-skill test instead."
+        )
+    score, fb = evaluate(user, q, answer, assessment=run.mode != "practice")
     with transaction.atomic():
         p = Profile.objects.select_for_update().get(user=user)
         run = Run.objects.select_for_update().get(pk=run.pk, user=user)
         if run.finished or run.cancelled or data.get("position") != run.cursor:
             raise ValidationError("Already submitted.")
         skill = q["skill"]
-        assisted = data.get("assisted") is True or (
-            skill == "speaking" and data.get("voice") is not True
-        )
-        if assisted and run.mode != "practice":
-            raise ValidationError(
-                "Use the microphone for speaking tests. You can take a single-skill test instead."
-            )
         xp = {"vocabulary": 5, "writing": 20, "speaking": 20}.get(skill, 10)
         before = overall(p.scores)
         if score is not None and not assisted:
@@ -232,6 +241,8 @@ def submit(user, run, data):
             ):
                 observe(user, skill, fb["pattern"], min(score, 0.5))
             if run.mode != "practice":
+                if q.get("open"):
+                    run.result["kind"] = "Open responses"
                 update_test(run, p, q, score)
             elif skill in SKILLS and not q.get("journal") and not q.get("generated"):
                 old = estimate(p, skill)
@@ -252,10 +263,8 @@ def submit(user, run, data):
         run.finished = run.cursor == len(run.sequence)
         if run.finished and run.mode != "practice":
             xp += 50
-            run.result.update(
-                previous=before,
-                kind="Open responses" if settings.AI_MODEL else "Guided responses",
-            )
+            run.result.update(previous=before)
+            run.result.setdefault("kind", "Guided responses")
         p.xp += xp
         p.save()
         attempt = Attempt.objects.create(

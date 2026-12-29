@@ -49,6 +49,16 @@ export interface State {
   name: string;
   admin: boolean;
   ai: boolean;
+  capabilities: Record<
+    | "conversation"
+    | "correction"
+    | "exercise"
+    | "assessment"
+    | "memory"
+    | "speech"
+    | "transcription",
+    boolean
+  >;
   transcribe: boolean;
   speech: boolean;
   samples: Record<string, number>;

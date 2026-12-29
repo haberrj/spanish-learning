@@ -1,0 +1,12 @@
+{% extends "admin/change_list.html" %}
+{% block content_title %}<h1>AI Watchdog</h1>{% endblock %}
+{% block content %}
+<p>Choose a task to change its model for all learners. Changes apply to the next request.</p>
+<p>The environment defaults preserve the original setup. Disabled audio tasks use browser voices or recognition.
+A backup can send the same data to a second provider. Each call consumes a request from the learner’s allowance.</p>
+<p>
+{% if perms.study.view_aimodel %}<a href="{% url 'admin:study_aimodel_changelist' %}">Manage AI models</a>{% endif %}
+{% if perms.study.view_usage %} &nbsp; <a href="{% url 'admin:study_usage_changelist' %}">Compare usage and latency</a>{% endif %}
+</p>
+{{ block.super }}
+{% endblock %}

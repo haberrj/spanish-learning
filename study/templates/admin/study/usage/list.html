@@ -1,0 +1,18 @@
+{% extends "admin/change_list.html" %}
+{% block content_title %}<h1>AI Watchdog · Usage</h1>{% endblock %}
+{% block content %}
+{% if summary %}
+<div class="module" style="overflow:auto">
+<table style="width:100%">
+<caption>By task and model · current filters</caption>
+<thead><tr><th>Task</th><th>Provider</th><th>Model</th><th>Validated / calls</th><th>Mean latency</th><th>Est. USD</th><th>Priced calls</th></tr></thead>
+<tbody>{% for row in summary %}
+<tr><td>{{row.purpose}}</td><td>{{row.provider}}</td><td>{{row.model}}</td>
+<td>{{row.valid}} / {{row.calls}}</td><td>{{row.latency|floatformat:"0"}} ms</td>
+<td>{% if row.priced %}{{row.cost|floatformat:"6"}}{% else %}—{% endif %}</td><td>{{row.priced}} / {{row.calls}}</td></tr>
+{% endfor %}</tbody></table>
+<p>Validation checks the response format and task rules. Cost includes only calls with both token counts and configured rates. Open a row for its request ID to trace backups and reviews.</p>
+</div>
+{% endif %}
+{{ block.super }}
+{% endblock %}

@@ -62,10 +62,7 @@ export function Tutor() {
   }
   return (
     <>
-      <Title
-        tag={s.ai ? "AI tutor" : "Guided prompts · AI off"}
-        title="Conversation"
-      >
+      <Title tag={s.ai ? "AI tutor" : "Guided prompts"} title="Conversation">
         {chat && (
           <button className="light" onClick={leave}>
             <ArrowLeft size={16} />
@@ -80,7 +77,7 @@ export function Tutor() {
             {!s.ai && (
               <div className="notice">
                 Guided mode offers conversation starters and fixed follow-ups.
-                Configure a model for personal replies and corrections.
+                Only the conversation model controls personalized replies.
               </div>
             )}
             <Field
@@ -129,9 +126,12 @@ export function Tutor() {
               Temporary conversation
             </label>
             <small>
+              {((s.capabilities.correction && s.prefs.corrections !== "Off") ||
+                (!temporary && s.prefs.memory && s.capabilities.memory)) &&
+                "Your message may go to separate providers for feedback or memory suggestions. "}
               {temporary
                 ? "No saved progress or memory. Temporary messages are deleted on Finish or logout. Abandoned chats are cleared on your next visit after 24 hours."
-                : s.prefs.memory
+                : s.prefs.memory && s.capabilities.memory
                   ? "Confirmed memories can inform your tutor. New suggestions require your approval."
                   : "Personal memory is off. Conversation history is saved."}
             </small>
@@ -221,6 +221,11 @@ export function Tutor() {
               <div>{t.text}</div>
               {t.role === "tutor" && (
                 <Audio text={t.text} speed={chat.context.speed} compact />
+              )}
+              {t.skipped?.length > 0 && (
+                <small>
+                  Unavailable for this turn · {t.skipped.join(", ")}
+                </small>
               )}
               {t.correction && s.prefs.corrections === "Immediate" && (
                 <div className="notice">{t.correction}</div>

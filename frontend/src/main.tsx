@@ -265,7 +265,7 @@ function Dashboard() {
                         start({
                           skill: k,
                           topic: review?.topic || "",
-                          open: s.ai && !review,
+                          open: s.capabilities.correction && !review,
                         })
                       }
                     >

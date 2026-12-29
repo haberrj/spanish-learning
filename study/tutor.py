@@ -2,15 +2,14 @@ import random
 import re
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import ai
+from . import ai, watchdog
 from .content import BANDS
 from .learning import clamp, difficulty, observe, prefs
-from .models import Attempt, Conversation, Mastery, Note, Profile, Story
+from .models import Attempt, Conversation, Mastery, Note, Profile, Story, Task
 
 TOPICS = {
     "Travel": "Imagina que llegas a Lima con un día libre. El hotel te ofrece una bici o un boleto de tren. ¿Qué eliges?",
@@ -110,6 +109,7 @@ def respond(p, chat, message, voice=False):
     if len(chat.turns) > 120:
         raise ValidationError("Start a fresh conversation to continue.")
     action = change(message)
+    plans = watchdog.routes()
     original_len = len(chat.turns)
     result = {}
     if action:
@@ -122,13 +122,14 @@ def respond(p, chat, message, voice=False):
         }[action]
     elif not message and chat.mode == "Follow":
         reply = "¡Hola! Tú eliges el tema. ¿Qué tienes en mente?"
-    elif settings.AI_MODEL:
-        result = ai.converse(
+    elif plans[Task.CONVERSATION].primary:
+        result = ai.conversation_reply(
             p.user,
             chat,
-            message or "Start the conversation.",
+            message,
             cfg,
             BANDS[chat.context["level"]],
+            plans,
         )
         reply = result["reply"]
         action = (
@@ -146,6 +147,16 @@ def respond(p, chat, message, voice=False):
             "Ahora resume tu idea en una frase.",
         ]
         reply = prompts[(len(chat.turns) // 2) % len(prompts)]
+    if message and not action:
+        ai.enrich(
+            p.user,
+            message,
+            cfg,
+            BANDS[chat.context["level"]],
+            chat.context["temporary"],
+            plans,
+            result,
+        )
     if action in ("easier", "harder"):
         chat.context["level"] = clamp(
             chat.context["level"] + (1 if action == "harder" else -1)
@@ -169,6 +180,7 @@ def respond(p, chat, message, voice=False):
             if cfg["corrections"] != "Off"
             else "",
             action=action,
+            skipped=result.get("skipped", []),
         )
     )
     with transaction.atomic():

@@ -87,3 +87,9 @@ TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL", "")
 NEWS_FEEDS = os.getenv("NEWS_FEEDS", "").split()
 SPEECH_MODEL = os.getenv("SPEECH_MODEL", "")
 SPEECH_VOICE = os.getenv("SPEECH_VOICE", "alloy")
+
+# Credentials stay in the process environment. The database only names providers.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "").rstrip("/")
+AI_EXTRA_PROVIDERS = os.getenv("AI_EXTRA_PROVIDERS", "")

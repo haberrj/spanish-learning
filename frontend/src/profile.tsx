@@ -235,10 +235,11 @@ export function Library() {
         </div>
         {kind === "memory" && (
           <div className="notice">
-            Memory is {s.prefs.memory ? "on" : "off"}.{" "}
-            {s.prefs.memory
-              ? "The tutor can use your 15 latest confirmed memories. Approve only details you want to share."
-              : "Enable it in Settings to use confirmed preferences in conversations."}{" "}
+            {!s.capabilities.memory
+              ? "Tutor memory is disabled by the administrator."
+              : s.prefs.memory
+                ? "Memory is on. The tutor can use your 15 latest confirmed memories. Approve only details you want to share."
+                : "Memory is off. Enable it in Settings to use confirmed preferences in conversations."}{" "}
             Avoid sensitive information.
           </div>
         )}
@@ -452,10 +453,12 @@ export function SettingsView() {
             Enable tutor memory and suggestions
           </label>
           <small>
-            When AI is enabled, conversation preferences and recent messages go
-            to the configured provider. Enable memory to include approved facts.
-            Manage them in My library. Voice availability depends on your
-            device.
+            Each AI task can use a different provider. Conversation includes
+            recent turns and preferences. Corrections and memory extraction can
+            send your latest message separately. Approved memories can inform
+            conversations when memory is on. Manage them in My library.
+            {!s.capabilities.memory &&
+              " Tutor memory is disabled by the administrator."}
           </small>
         </section>
         <div className="row">
@@ -471,9 +474,40 @@ export function SettingsView() {
         <section className="card stack">
           <h2>Account</h2>
           <p>
-            {s.ai ? "AI configured" : "AI is off · guided mode"} · {s.usage} of{" "}
-            {s.limit} provider requests used today
+            {s.usage} of {s.limit} provider requests used today
           </p>
+          <details>
+            <summary>AI features</summary>
+            {Object.entries(s.capabilities).map(([k, enabled]) => (
+              <div className="line" key={k}>
+                <span>
+                  {
+                    (
+                      {
+                        conversation: "Conversation",
+                        correction: "Grammar feedback",
+                        exercise: "Exercise generation",
+                        assessment: "Level tests",
+                        memory: "Memory extraction",
+                        speech: "Voice generation",
+                        transcription: "Speech recognition",
+                      } as Record<string, string>
+                    )[k]
+                  }
+                </span>
+                <strong>
+                  {enabled
+                    ? "Configured"
+                    : k === "speech" || k === "transcription"
+                      ? "Browser"
+                      : "Off"}
+                </strong>
+              </div>
+            ))}
+            {s.admin && (
+              <a href="/admin/study/taskroute/">Manage AI task routes</a>
+            )}
+          </details>
           <form
             onSubmit={(e) => {
               e.preventDefault();

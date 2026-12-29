@@ -29,47 +29,81 @@ Compose uses a new project named `rumbo`, a private PostgreSQL service, and a we
 
 ## Configure AI
 
-With blank model names, the app runs in guided mode. You can use exercises, tests, journals, browser audio, spaced review and scripted conversation prompts. Free conversation, personalized generation and automatic feedback on open responses require a configured chat model.
+Rumbo’s AI Watchdog runs inside Django. Each task has a site-wide route. Start with one provider, assign the same model to several tasks, then switch individual tasks as needed. With no models assigned, Rumbo still offers guided lessons and tests, a journal, browser audio, spaced review and scripted conversations.
 
-### Hosted provider
+### Upgrade an existing installation
 
-Set these values in `.env` for a provider exposing an OpenAI-compatible API. The example uses model IDs that must be enabled on your account. Choose a chat model that supports JSON object responses, temperature and max_tokens.
+Keep the existing `.env`, `DB_PASSWORD` and `SECRET_KEY`. Back up your database before upgrading. In the repository root, run
 
-```dotenv
-AI_URL=https://api.openai.com/v1
-AI_MODEL=gpt-4o-mini
-AI_KEY=replace_with_your_provider_key
-TRANSCRIBE_MODEL=whisper-1
-SPEECH_MODEL=tts-1
-SPEECH_VOICE=alloy
+```sh
+git switch refactor/new-website
+git pull --ff-only
 ```
 
-Run `docker compose up -d --wait` to apply changes. All three model features use the same base URL and key. Each is optional. Provider requests may incur charges. The daily limit counts calls per account, including failures, generated exercises and audio. Set a provider spending cap separately. An unavailable or malformed grading response leaves the answer pending for retry.
+Add only the provider settings you need to `.env`. Keys and URLs stay on the server. Avoid putting keys in model names or other admin fields.
+
+| Provider in Admin | Server setting | Use |
+|---|---|---|
+| `mistral` | `MISTRAL_API_KEY` | Hosted Chat Completions |
+| `openai` | `OPENAI_API_KEY` | Responses, compatible Chat Completions or audio |
+| `ollama` | `OLLAMA_URL=http://ollama:11434/v1` | Optional Ollama service below |
+| `default` | `AI_URL` and `AI_KEY` | Existing compatible endpoint |
+
+Rebuild after pulling this change. Compose runs the database migration at startup and creates seven routes. Existing users, learning records and environment defaults stay in place.
+
+```sh
+docker compose up -d --build --wait
+```
+
+After future credential changes, run `docker compose up -d --wait` to recreate the web container. Changes made in Admin take effect on the next request without a restart.
+
+### Assign models in the AI Watchdog
+
+1. Open [Admin → AI models](http://localhost:8000/admin/study/aimodel/) and add one entry per provider, model ID and protocol. Use an exact model ID available to your account. For example, try `mistral-small-2603` with `mistral` and **Chat Completions · JSON**. Leave both optional rates blank unless you know the input and output prices in USD per million tokens.
+2. Open [Admin → AI task routes](http://localhost:8000/admin/study/taskroute/). Select **Conversation**, choose **Use selected model**, select the primary model and save. Repeat for **Grammar and practice feedback** if you want corrections. Register a second model and select it for **CEFR assessment** to have a separate grader.
+3. Start a conversation in **Tutor leads** mode. Send a message like “Ayer voy al mercado.” Check [Admin → Usages](http://localhost:8000/admin/study/usage/) for the chosen providers, validation results, latency and token counts. For separate routes, expect a conversation row and a correction row after sending the message. Model registration alone never makes a paid request.
+4. To disable a route or return to **Use environment defaults**, clear its primary, fallback and reviewer fields and save the desired mode. To switch a model that is in use, create a new model entry and reassign the relevant routes. Learners can see the configured features and request count under **Settings → Account**.
+
+| Task | What the selected model does | When disabled |
+|---|---|---|
+| Conversation | Generates natural replies and recognizes difficulty changes | Scripted prompts |
+| Exercise generation | Builds practice around a topic or weakness | Curated exercises |
+| Grammar and practice feedback | Corrects chat, grades open practice and reviews journals | Guided practice and saved journal entries |
+| CEFR assessment | Grades open writing and speaking answers in level tests | Guided test questions |
+| Speech recognition | Turns a recording into a Spanish transcript | Browser recognition where available |
+| Voice generation | Creates MP3 playback using the selected voice | Browser synthesis where available |
+| Memory extraction | Suggests preferences for learner approval when opted in | No extraction or use of stored memories |
+
+Text routes support **Chat Completions · JSON** (`/chat/completions` with JSON object output, `temperature` and `max_tokens`) or **Responses · JSON** (`/responses` with JSON object output and `store=false`). Audio routes use **Audio transcriptions** (`/audio/transcriptions`) or **Audio speech · MP3** (`/audio/speech`). Supply a compatible model and voice ID for the chosen provider. A blank voice uses `SPEECH_VOICE`.
+
+**Environment defaults** use `AI_MODEL` for all text tasks with Chat Completions, `TRANSCRIBE_MODEL` for recognition and `SPEECH_MODEL` for playback. They share `AI_URL` and `AI_KEY`. An empty model name leaves the corresponding default off. When conversation, feedback and memory inherit the defaults, they share one call per turn as before. Selecting models separately can produce up to three primary calls per turn. With a scripted conversation, only explicitly selected feedback and memory routes run.
+
+For additional compatible providers, set `AI_EXTRA_PROVIDERS` to a single-line JSON object in `.env`. Choose distinct lowercase names. For example, `AI_EXTRA_PROVIDERS='{"studio":{"url":"https://provider.example/v1","key":"replace-me"}}'` adds `studio`. Extra endpoints with keys require HTTPS. Keep unauthenticated HTTP endpoints on a private network.
+
+### Watchdog checks and cost controls
+
+- Each call must pass task-specific checks. For example, generated reading questions need three distinct choices. Grades require an integer from 0 to 4, a reliability flag and an explanation. These checks cannot guarantee correct Spanish or a fair grade.
+- **Fallback** is optional. The Watchdog can try one selected backup after a connection problem, timeout, HTTP 408, 429, 5xx or malformed output. Authentication failures, explicit refusals and exhausted local quotas stop the request. Network inactivity times out after 35 seconds per attempt.
+- **Reviewer** is optional for open CEFR answers. It gets the same question, answer and rubric for a blind second grade. Both scores must match exactly. A missing, invalid or disputed grade leaves the question open with XP and level unchanged. Failure of an optional chat correction or memory suggestion still lets the learner read the tutor’s reply.
+- Set each learner’s daily allowance under **Admin → Profiles**. Every provider call counts, including failed attempts, backups, reviewers and audio. A limit of zero blocks all server AI calls. Provider charges may apply. Configure monetary limits with your provider.
+- The [usage report](http://localhost:8000/admin/study/usage/) groups the filtered calls by task, provider and model. Open a row to see the request ID linking a primary attempt with a backup or review. Estimates cover only calls with both token counts and both configured rates. Audio billing, caching and provider discounts can differ. The report stores operational metadata without prompts, replies, recordings or API keys.
 
 ### Local model with Ollama
 
-For a local chat provider, set the following in `.env`. Leave speech models blank to use browser voices.
-
-```dotenv
-AI_URL=http://ollama:11434/v1
-AI_MODEL=qwen2.5:7b
-AI_KEY=
-TRANSCRIBE_MODEL=
-SPEECH_MODEL=
-```
+Set `OLLAMA_URL=http://ollama:11434/v1`, then run
 
 ```sh
-docker compose --profile local-ai up -d --wait
+docker compose --profile local-ai up -d --build --wait
 docker compose exec ollama ollama pull qwen2.5:7b
 ```
 
-The model download takes several gigabytes. Choose a model appropriate for your hardware. Start the same Compose profile on subsequent launches. Model quality and response times vary. Provider calls time out after 35 seconds of network inactivity.
+Register `ollama`, `qwen2.5:7b` and **Chat Completions · JSON** in Admin. Choose a model that fits your hardware. The example download takes several gigabytes. Use the same Compose profile on subsequent launches. You can run just one task locally while the other routes use hosted models.
 
 ### Voice and data handling
 
 - Microphone access requires localhost or HTTPS and browser permission. Turn-based voice input uses browser speech recognition by default, which may rely on a remote service. Browser speech synthesis uses an available Spanish voice. If the device lacks support, configure the corresponding provider model.
 - With server transcription, recordings are capped at one minute in the UI and 8 MB in the API. Audio passes to the provider and is not retained by Rumbo. Speech assessment uses the transcript and cannot grade pronunciation. Voice input can be re-recorded before submission.
-- With AI enabled, exercise responses and relevant context are sent to the configured endpoint. For conversation, this can include preferences, recent turns and selected story data. The provider has its own data handling terms.
+- A backup or reviewer may receive the same data as the primary model. Conversation can include preferences, recent turns, confirmed memories and selected story data. Separate chat correction calls include the latest message, level, dialect and explanation language. Separate memory extraction receives only the latest message. Each provider has its own data handling terms.
 - Persistent tutor memory starts off. Enable it in Settings. Suggestions remain pending until approved under **My library → Tutor memory**. Edit or delete memories there. Only the 15 most recently updated confirmed entries are included.
 - Temporary chats skip saved history, personal memories, skill observations and XP. They use transient database rows for multi-turn context. Finish or sign out to remove them. Abandoned rows are cleared at the next state load after 24 hours of inactivity. Clearing saved chats retains XP, skill statistics and independently saved notes.
 
@@ -118,7 +152,7 @@ python -m playwright install chromium
 python e2e.py
 ```
 
-The browser smoke test starts its own temporary server and SQLite database. It exercises login, dashboard, practice, feedback, library, journaling, test resume, conversation, preferences, mobile navigation, administration and logout. Speech input is simulated. The API tests mock provider HTTP responses. To exercise PostgreSQL, supply a test DATABASE_URL with permission to create a test database.
+The browser smoke test starts its own temporary server and SQLite database. It exercises login, dashboard, practice, feedback, library, journaling, test resume, conversation, preferences, mobile navigation, administration and logout. It registers two models in Admin, routes a conversation and corrections through local HTTP fixtures, and checks the usage report. Speech input is simulated. The API tests mock provider HTTP responses. To exercise PostgreSQL, supply a test DATABASE_URL with permission to create a test database.
 
 ## Implementation map
 
@@ -128,9 +162,11 @@ The browser smoke test starts its own temporary server and SQLite database. It e
 | study/content.py and study/data | Lesson bank, vocabulary, selection and accepted alternatives |
 | study/learning.py | Assessment, scoring, answer history, mastery and scheduling |
 | study/tutor.py | Topics, conversation modes, feedback and memory candidates |
-| study/ai.py | Chat, exercise generation, grading, speech and daily request quotas |
+| study/ai.py | Task context, instructions and validation |
+| study/providers.py | Server credentials and provider protocol adapters |
+| study/watchdog.py | Routing, quota reservation, retries, review and metering |
 | study/views.py and study/models.py | Authenticated API, per-user state and persistence |
-| study/admin.py | Account limits, usage and news |
+| study/admin.py | Models, task routes, account limits, usage reports and news |
 | config | Django settings, routing and WSGI |
 
 The supplied configuration targets a personal installation. Before exposing it beyond localhost, set up HTTPS and a trusted reverse proxy, configure host and origin lists, enable secure cookies with HTTPS=1, add perimeter rate limits for login and admin, and arrange PostgreSQL backups. Keep 127.0.0.1 in ALLOWED_HOSTS for the container health check. Run Django's deployment checks against your deployment settings.

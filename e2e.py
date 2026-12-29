@@ -1,13 +1,57 @@
 """Browser smoke test. Run after building the frontend and installing Playwright."""
 
+import json
 import os
 import secrets
 import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from wsgiref.simple_server import make_server
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
+
+
+class FixtureAI(BaseHTTPRequestHandler):
+    """Serve two local provider protocols so the browser test never needs a key."""
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Authorization"):
+            self.send_error(403)
+            return
+        if self.path == "/v1/chat/completions" and data["model"] == "local-tutor":
+            message = json.loads(data["messages"][-1]["content"])["message"]
+            reply = (
+                "¿Te gusta cocinar?"
+                if message == "Start the conversation."
+                else "¿Qué plato preparaste?"
+            )
+            result = {
+                "choices": [{"message": {"content": json.dumps({"reply": reply})}}]
+            }
+        elif self.path == "/v1/responses" and data["model"] == "grammar-review":
+            result = {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps({"correction": "Cociné una sopa."}),
+                            }
+                        ],
+                    }
+                ],
+            }
+        else:
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
 
 
 def check(playwright, password, base):
@@ -88,6 +132,36 @@ def check(playwright, password, base):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
     p.goto(base + "/admin/")
     expect(p.get_by_text("Users", exact=True).first).to_be_visible()
+    p.set_viewport_size({"width": 1366, "height": 920})
+    for provider, model, protocol, task in [
+        ("ollama", "local-tutor", "chat", "conversation"),
+        ("second", "grammar-review", "responses", "correction"),
+    ]:
+        p.goto(base + "/admin/study/aimodel/add/")
+        p.locator("#id_provider").select_option(provider)
+        p.locator("#id_model").fill(model)
+        p.locator("#id_protocol").select_option(protocol)
+        p.locator('input[name="_save"]').click()
+        expect(p.locator(".success")).to_be_visible()
+        p.goto(base + "/admin/study/taskroute/" + task + "/change/")
+        p.locator("#id_mode").select_option("custom")
+        p.locator("#id_primary").select_option(
+            label=f"{provider} / {model} ({protocol})"
+        )
+        p.locator('input[name="_save"]').click()
+        expect(p.locator(".success")).to_be_visible()
+    p.goto(base)
+    click("Conversation")
+    click("Start conversation")
+    expect(p.get_by_text("¿Te gusta cocinar?")).to_be_visible()
+    p.get_by_label("Message").fill("Ayer cocino una sopa.")
+    click("Send")
+    expect(p.get_by_text("¿Qué plato preparaste?")).to_be_visible()
+    click("Wrap up")
+    expect(p.get_by_text("Cociné una sopa.")).to_be_visible()
+    p.goto(base + "/admin/study/usage/")
+    for model in ["local-tutor", "grammar-review"]:
+        expect(p.get_by_text(model, exact=True).first).to_be_visible()
     p.goto(base)
     click("Sign out")
     expect(p.get_by_label("Username")).to_be_visible()
@@ -96,12 +170,21 @@ def check(playwright, password, base):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as temp:
+    with (
+        tempfile.TemporaryDirectory() as temp,
+        ThreadingHTTPServer(("127.0.0.1", 0), FixtureAI) as provider,
+    ):
+        url = f"http://127.0.0.1:{provider.server_port}/v1"
         secret = secrets.token_urlsafe(32)
         os.environ.update(
             DJANGO_SETTINGS_MODULE="config.settings",
             SECRET_KEY=secrets.token_hex(32),
             AI_MODEL="",
+            SPEECH_MODEL="",
+            OLLAMA_URL=url,
+            OPENAI_API_KEY="",
+            MISTRAL_API_KEY="",
+            AI_EXTRA_PROVIDERS=json.dumps({"second": {"url": url}}),
             TRANSCRIBE_MODEL="",
             DJANGO_SUPERUSER_PASSWORD=secret,
             DATABASE_URL="sqlite:///" + temp + "/browser.sqlite3",
@@ -115,8 +198,8 @@ def main():
         import django
 
         django.setup()
-        from django.core.management import call_command
         from django.contrib.auth.models import User
+        from django.core.management import call_command
 
         call_command("migrate", verbosity=0, interactive=False)
         call_command("collectstatic", verbosity=0, interactive=False)
@@ -125,12 +208,14 @@ def main():
         from django.core.wsgi import get_wsgi_application
 
         with make_server("127.0.0.1", 0, get_wsgi_application()) as server:
+            Thread(target=provider.serve_forever, daemon=True).start()
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 with sync_playwright() as pw:
                     check(pw, secret, f"http://127.0.0.1:{server.server_port}")
             finally:
                 server.shutdown()
+                provider.shutdown()
         print("Browser smoke test passed")
 
 
