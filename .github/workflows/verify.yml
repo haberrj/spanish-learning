@@ -1,0 +1,113 @@
+name: Rumbo verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 4 * * 1"
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local-test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 4s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Install and build
+        run: |
+          echo "SECRET_KEY=$(openssl rand -hex 40)" >> "$GITHUB_ENV"
+          pip install -r requirements.txt playwright
+          python -m playwright install --with-deps chromium
+          cd frontend
+          npm ci
+          npm run build
+      - name: Migrations, SQLite and PostgreSQL
+        run: |
+          python manage.py check
+          python manage.py makemigrations --dry-run --check
+          python verify_upgrade.py
+          UPGRADE_TEST_URL=postgresql://postgres:local-test@localhost:5432/postgres python verify_upgrade.py
+          python manage.py test
+          DATABASE_URL=postgresql://postgres:local-test@localhost:5432/postgres python manage.py test
+      - name: Browser, accessibility and offline sync
+        run: |
+          mkdir screenshots
+          SCREENSHOT_DIR=screenshots python e2e.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: synthetic-theme-previews
+          path: screenshots/
+          retention-days: 7
+      - name: Local smoke load
+        run: |
+          python manage.py migrate --noinput
+          python manage.py collectstatic --noinput
+          gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 &
+          trap 'kill $!' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health/live
+          python scripts/load.py
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - name: Build runtime
+        run: docker build -t rumbo:check .
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        with:
+          image-ref: rumbo:check
+          format: cyclonedx
+          output: sbom.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sbom
+          path: sbom.json
+      - name: Image vulnerabilities
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        with:
+          image-ref: rumbo:check
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Secrets and configuration
+        if: always()
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Python security checks
+        if: always()
+        run: |
+          pip install bandit pip-audit
+          bandit -q -r study config -x study/test_platform.py,study/tests.py,study/test_watchdog.py,study/migrations -ll
+          pip-audit -r requirements.txt
+      - name: Node dependency checks
+        if: always()
+        run: npm --prefix frontend audit --audit-level=high
