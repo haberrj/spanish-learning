@@ -77,6 +77,18 @@ jobs:
           node-version: "24"
       - name: Build runtime
         run: docker build -t rumbo:check .
+      - name: Verify the runtime as the service user
+        run: |
+          docker run --rm --network none \
+            -e SECRET_KEY="$(openssl rand -hex 40)" \
+            -e DATABASE_URL=sqlite:////tmp/runtime.sqlite3 rumbo:check \
+            sh -ec '
+              test "$(id -u)" -ne 0
+              python -c "import psycopg, zoneinfo; zoneinfo.ZoneInfo(\"Europe/Berlin\")"
+              python manage.py migrate --noinput
+              python manage.py check
+              python manage.py studio_worker --once
+            '
       - name: Generate CycloneDX SBOM
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
         with:
