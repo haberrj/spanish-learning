@@ -3,6 +3,7 @@
 import json
 import os
 import secrets
+import shutil
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,11 +17,20 @@ class FixtureAI(BaseHTTPRequestHandler):
     """Serve two local provider protocols so the browser test never needs a key."""
 
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        data = {} if self.path == "/v1/audio/transcriptions" else json.loads(raw)
         if self.headers.get("Authorization"):
             self.send_error(403)
             return
-        if self.path == "/v1/chat/completions" and data["model"] == "local-tutor":
+        if self.path == "/v1/audio/transcriptions":
+            if not all(
+                token in raw
+                for token in (b"audio/wav", b"RIFF", b"WAVEfmt ", b"local-mic")
+            ):
+                self.send_error(400)
+                return
+            result = {"text": "Grabé un mensaje."}
+        elif self.path == "/v1/chat/completions" and data["model"] == "local-tutor":
             message = json.loads(data["messages"][-1]["content"])["message"]
             reply = (
                 "¿Te gusta cocinar?"
@@ -56,7 +66,8 @@ class FixtureAI(BaseHTTPRequestHandler):
 
 def check(playwright, password, base):
     browser = playwright.chromium.launch(
-        executable_path=os.getenv("CHROMIUM_BIN") or None
+        executable_path=os.getenv("CHROMIUM_BIN") or None,
+        args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
     )
     p = browser.new_page(
         reduced_motion="reduce", viewport={"width": 1366, "height": 920}
@@ -65,8 +76,22 @@ def check(playwright, password, base):
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.set_default_timeout(10000)
     # Provide repeatable microphone input in CI. No external speech requests.
-    p.add_init_script("""window.SpeechRecognition=class {
-      start(){this.onresult({results:[[{transcript:"reservamos"}]]}); this.onend()}
+    p.add_init_script("""if (navigator.mediaDevices) {
+      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.micStreams=[];
+      navigator.mediaDevices.getUserMedia=async (opts)=>{
+        if(window.blockMic)throw new DOMException("Test denied","NotAllowedError");
+        const stream=await open(opts);
+        window.micStreams.push(stream);
+        return stream;
+      };
+    }
+    window.SpeechRecognition=class {
+      start(){
+        window.heardLanguage=this.lang;
+        this.onresult({results:[[{transcript:"reservamos"}]]});
+        this.onend();
+      }
       abort(){}
     };""")
     p.goto(base)
@@ -103,7 +128,19 @@ def check(playwright, password, base):
     click("Submit and continue")
     p.get_by_label("Your response").fill("reservamos")
     click("Submit and continue")
+    assert p.evaluate("micStreams.length === 0")
+    p.evaluate("window.blockMic=true")
+    click("Enable microphone")
+    expect(p.get_by_role("alert")).to_contain_text("Microphone access is blocked")
+    p.evaluate("window.blockMic=false")
+    click("Enable microphone")
+    expect(p.get_by_role("button", name="Speak", exact=True)).to_be_visible()
+    assert p.evaluate("micStreams.length === 1 && !micStreams[0].active")
     click("Speak")
+    expect(p.get_by_label("Your response")).to_have_value("reservamos")
+    assert p.evaluate(
+        'heardLanguage==="es-MX" && micStreams.length===2 && micStreams.every(s=>!s.active)'
+    )
     click("Submit and continue")
     click("Review answers")
     expect(p.get_by_text("CEFR estimate", exact=True)).to_be_visible()
@@ -114,7 +151,25 @@ def check(playwright, password, base):
     expect(p.get_by_text("Claro, voy a hablar más despacio.")).to_be_visible()
     click("Wrap up")
     click("Finish")
-    click("Settings")
+    expect(p.locator("nav").get_by_role("button", name="Settings")).to_have_count(0)
+    p.locator(".profile-link .initial").click()
+    if shutil.which("espeak-ng"):
+        p.evaluate("""() => {
+          Object.defineProperty(window,"speechSynthesis",{value:undefined,configurable:true});
+          const play=HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play=function(){
+            this.addEventListener("playing",()=>{window.played=this.duration});
+            return play.call(this);
+          };
+        }""")
+        with p.expect_response("**/api/v1/local-speech") as response:
+            click("Play audio")
+        assert response.value.ok
+        p.wait_for_function("window.played>0 && Number.isFinite(window.played)")
+    click("Check microphone")
+    expect(p.get_by_role("meter")).to_be_visible()
+    click("Stop")
+    assert p.evaluate("micStreams.every(s=>!s.active)")
     p.get_by_label("Tutor personality").fill("Curious")
     click("Save settings")
     p.reload()
@@ -238,6 +293,7 @@ def check(playwright, password, base):
     for provider, model, protocol, task in [
         ("ollama", "local-tutor", "chat", "conversation"),
         ("second", "grammar-review", "responses", "correction"),
+        ("second", "local-mic", "transcription", "transcription"),
     ]:
         p.goto(base + "/admin/study/aimodel/add/")
         p.locator("#id_provider").select_option(provider)
@@ -256,13 +312,20 @@ def check(playwright, password, base):
     click("Conversation")
     click("Start conversation")
     expect(p.get_by_text("¿Te gusta cocinar?")).to_be_visible()
+    click("Speak")
+    expect(p.get_by_text("Listening…", exact=True)).to_be_visible()
+    # Record enough synthetic device audio to exercise the actual WAV encoder.
+    p.wait_for_timeout(900)
+    click("Stop")
+    expect(p.get_by_label("Message")).to_have_value("Grabé un mensaje.")
+    assert p.evaluate("micStreams.length>0 && micStreams.every(s=>!s.active)")
     p.get_by_label("Message").fill("Ayer cocino una sopa.")
     click("Send")
     expect(p.get_by_text("¿Qué plato preparaste?")).to_be_visible()
     click("Wrap up")
     expect(p.get_by_text("Cociné una sopa.")).to_be_visible()
     p.goto(base + "/admin/study/usage/")
-    for model in ["local-tutor", "grammar-review"]:
+    for model in ["local-tutor", "grammar-review", "local-mic"]:
         expect(p.get_by_text(model, exact=True).first).to_be_visible()
     p.goto(base)
     click("Sign out")
@@ -309,7 +372,7 @@ def main():
 
         Account.objects.create(
             user=User.objects.create_superuser("learner", "", secret),
-            settings={"ai": True, "audio": True},
+            settings={"ai": True},
         )
         # Rebuild middleware after collecting the static assets.
         from django.core.wsgi import get_wsgi_application

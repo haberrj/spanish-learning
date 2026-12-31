@@ -1,4 +1,5 @@
-from datetime import timedelta
+from collections import defaultdict
+from datetime import datetime, time, timedelta
 
 from django.db import connection
 from django.db.models import Avg, Count, Q, Sum
@@ -19,6 +20,7 @@ from .models import (
     Metric,
     Order,
     Review,
+    SubscriptionInvoice,
     Usage,
 )
 from .packs import PACKS, account
@@ -65,6 +67,40 @@ def reliability(rows):
         return round(2 * r / (1 + r), 3) if r > 0 else None
     except StatisticsError:
         return None
+
+
+def skill_changes(rows):
+    """Pair a learner's first and last completed estimates for the same skill."""
+    from statistics import mean
+
+    pairs = {}
+    observations = (
+        rows.filter(run__finished=True, assisted=False, score__isnull=False)
+        .exclude(run__mode="practice")
+        .order_by("created", "pk")
+        .values_list("user_id", "language", "skill", "run_id", "run__result")
+    )
+    for user, language, skill, run_id, result in observations.iterator():
+        value = result.get("scores", {}).get(skill)
+        if type(value) not in (int, float):
+            continue
+        key = (user, language, skill)
+        first, _ = pairs.get(key, ((run_id, value), None))
+        pairs[key] = (first, (run_id, value))
+    groups = defaultdict(list)
+    for (_, language, skill), (first, last) in pairs.items():
+        if first[0] != last[0]:
+            groups[language, skill].append(last[1] - first[1])
+    return [
+        dict(
+            language=lang,
+            skill=skill,
+            learners=len(values),
+            mean_change=round(mean(values), 3),
+        )
+        for (lang, skill), values in sorted(groups.items())
+        if len(values) >= 5
+    ]
 
 
 @api_view(["GET"])
@@ -128,7 +164,28 @@ def report(request, compact=False):
             commission_minor=Sum("commission"),
         )
     )
+    # Subscriptions cover all tracks. A language filter includes only course sales.
+    invoices = SubscriptionInvoice.objects.filter(paid__date__range=span)
+    cancellations = Order.objects.filter(
+        revision=None,
+        status="cancelled",
+        event_time__gte=int(
+            timezone.make_aware(datetime.combine(start, time.min)).timestamp()
+        ),
+        event_time__lt=int(
+            timezone.make_aware(
+                datetime.combine(end + timedelta(days=1), time.min)
+            ).timestamp()
+        ),
+    )
     data = dict(
+        subscriptions=[]
+        if lang
+        else list(
+            invoices.values("currency").annotate(
+                invoices=Count("pk"), gross_minor=Sum("amount")
+            )
+        ),
         active=n,
         previous=prior,
         returning=returning,
@@ -174,7 +231,8 @@ def report(request, compact=False):
     data.update(
         cohorts=cohorts,
         conversion=round(converted / n, 3) if n and converted else None,
-        churned=safe(orders.filter(status="cancelled").count()),
+        churned=None if lang else safe(cancellations.count()),
+        progression=skill_changes(now) if n else [],
         reliability=reliability(now) if n else None,
         completion=list(
             Enrollment.objects.filter(

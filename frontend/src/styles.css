@@ -322,8 +322,29 @@ nav button:nth-child(5) {
   font-weight: 750;
   flex-shrink: 0;
 }
-.account button {
-  margin-left: auto;
+.account .row {
+  gap: 8px;
+}
+.account .link {
+  margin-inline-start: auto;
+  min-width: 32px;
+  min-height: 44px;
+}
+.account .profile-link {
+  min-width: 0;
+  padding: 3px 6px;
+  gap: 8px;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+}
+.account .profile-link[aria-current],
+.account .profile-link:not(:disabled):hover {
+  background: var(--tint);
+  box-shadow: none;
+}
+.account .profile-link svg {
+  color: var(--accent);
 }
 .workspace {
   margin-left: 235px;
@@ -760,7 +781,12 @@ summary strong {
   .account a {
     margin: 0;
   }
-  .account .initial,
+  .account .profile-link {
+    padding: 3px;
+    min-width: 44px;
+    border-radius: 50%;
+  }
+  .account .profile-link svg,
   .account strong {
     display: none;
   }
@@ -1096,4 +1122,22 @@ nav button {
 [data-theme="dark"] nav button.selected,
 [data-theme="dark"] nav button.selected:hover {
   color: var(--on-ink);
+}
+.microphone {
+  min-width: 0;
+  max-width: 32rem;
+}
+.microphone small:not(:empty) {
+  margin-block: 0.4rem;
+}
+.microphone [role="alert"] {
+  color: var(--orange);
+  font-weight: 600;
+}
+.microphone meter {
+  display: block;
+  width: 100%;
+  min-width: 150px;
+  height: 18px;
+  margin-block: 6px;
 }

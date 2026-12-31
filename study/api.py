@@ -27,6 +27,7 @@ from .models import (
     Review,
     Revision,
     Run,
+    SubscriptionInvoice,
     Usage,
 )
 from .packs import account
@@ -79,7 +80,7 @@ def area(request, section):
             cases = cases | Case.objects.filter(kind="support")
         if a.user.has_perm("study.moderate"):
             cases = cases | Case.objects.exclude(kind="support")
-        public = Case.objects.filter(kind="idea", closed=True, reply__gt="").annotate(
+        public = Case.objects.filter(kind="idea", closed=True).annotate(
             count=Count("voters")
         )
         return Response(
@@ -276,4 +277,5 @@ def portfolio(user):
         authored=rows(Revision.objects.filter(course__teacher=a)),
         cases=rows(Case.objects.filter(author=a)),
         orders=rows(Order.objects.filter(buyer=a), ["referral"]),
+        invoices=rows(SubscriptionInvoice.objects.filter(order__buyer=a)),
     )

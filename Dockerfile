@@ -9,7 +9,7 @@ FROM python:3.12-alpine
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt .
-RUN apk upgrade --no-cache && apk add --no-cache tzdata \
+RUN apk upgrade --no-cache && apk add --no-cache tzdata espeak-ng \
     && pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
     && adduser -S -D studio
 COPY config config

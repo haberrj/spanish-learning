@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, useStudio, Title } from "./core";
+import { api, useStudio, Title, RecordVoice, Audio } from "./core";
 import { Appearance, Form, Input, translate as t, Row } from "./shared";
 
 export function Access({
@@ -134,6 +134,21 @@ export function Security() {
   return (
     <>
       <Appearance />
+      <section className="card stack">
+        <h2>Microphone &amp; playback</h2>
+        <div className="row">
+          <RecordVoice checkOnly />
+          <Audio
+            text={
+              s.language === "he" ? "שלום, מה שלומך?" : "Hola, ¿cómo estás?"
+            }
+          />
+        </div>
+        <small>
+          Check your input for eight seconds or play a sample. You can turn
+          audio access off under Privacy &amp; notifications.
+        </small>
+      </section>
       <section className="card stack">
         <h2>Privacy & notifications</h2>
         <small>

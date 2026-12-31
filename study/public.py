@@ -39,6 +39,7 @@ def schema(request):
         "transcribe": "file",
         "pronunciation": "file reference",
         "speech": "text",
+        "local-speech": "text",
     }
     reads = [
         "state",
@@ -48,7 +49,7 @@ def schema(request):
         *["area/" + k for k in ("classes", "training", "help", "moderation")],
     ]
     actions = set(
-        "login logout preferences password note rate language start cancel submit chat clear-chats speech transcribe live pronunciation account/register account/verify account/forgot account/reset".split()
+        "login logout preferences password note rate language start cancel submit chat clear-chats speech local-speech transcribe live pronunciation account/register account/verify account/forgot account/reset".split()
     )
     actions.update(
         "do/" + x

@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 from rest_framework.exceptions import ValidationError
 
 from .budget import premium
-from .models import Account, Course, Enrollment, Order, Receipt
+from .models import Account, Course, Enrollment, Order, Receipt, SubscriptionInvoice
 from .platform import audit, enabled, enqueue, limit, require, uid
 
 ACTIONS = {"onboard", "checkout", "portal", "refund"}
@@ -207,6 +207,40 @@ def apply_event(event):
     obj = event["data"]["object"]
     stamp = int(event["created"])
     orders = Order.objects.select_for_update()
+    if kind == "invoice.paid":
+        parent = obj.get("parent") or {}
+        details = parent.get("subscription_details") or {}
+        subscription = details.get("subscription") or obj.get("subscription")
+        if not subscription:
+            return
+        # A paid invoice can arrive before subscription.created. Ask Stripe to
+        # retry until the order is bound. This event never grants access.
+        order = orders.get(subscription=subscription, revision=None)
+        if (
+            not order.buyer_id
+            or order.buyer.customer != obj["customer"]
+            or obj["status"] != "paid"
+            or type(obj["amount_paid"]) is not int
+            or obj["amount_paid"] < 0
+            or not obj["id"]
+            or len(obj["currency"]) != 3
+        ):
+            raise ValueError()
+        fields = dict(
+            amount=obj["amount_paid"],
+            currency=obj["currency"],
+            paid=datetime.fromtimestamp(obj["status_transitions"]["paid_at"], UTC),
+        )
+        invoice, created = SubscriptionInvoice.objects.get_or_create(
+            pk=obj["id"], defaults=dict(order=order, **fields)
+        )
+        if invoice.order_id != order.pk or any(
+            getattr(invoice, k) != v for k, v in fields.items()
+        ):
+            raise ValueError()
+        if created:
+            audit(None, "subscription.invoice", order.pk)
+        return
     if kind == "account.updated":
         Account.objects.filter(seller=obj["id"]).exclude(seller="").update(
             payouts=bool(
@@ -354,6 +388,8 @@ def webhook(request):
                 apply_event(event)
     except (
         Order.DoesNotExist,
+        Order.MultipleObjectsReturned,
+        OverflowError,
         TypeError,
         KeyError,
         ValueError,

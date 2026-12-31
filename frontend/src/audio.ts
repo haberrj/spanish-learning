@@ -36,3 +36,49 @@ export async function recording(blob: Blob) {
     await ctx.close();
   }
 }
+
+export function micProblem(reason: unknown) {
+  const name = typeof reason === "string" ? reason : (reason as Error)?.name;
+  switch (name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+    case "SecurityError":
+    case "not-allowed":
+      return "Microphone access is blocked. In Chrome, open the site controls beside the address, set Microphone to Allow and reload. Also check your operating system’s microphone permission for Chrome.";
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+    case "audio-capture":
+      return "No microphone was found. Connect a microphone and choose it as the browser’s input.";
+    case "NotReadableError":
+    case "TrackStartError":
+      return "The microphone is busy or unavailable. Close other recording apps and try again.";
+    case "no-speech":
+      return "No speech detected. Check your input level in Settings, then speak again.";
+    case "network":
+    case "service-not-allowed":
+      return "The browser’s speech service is unavailable. Check your connection or configure a transcription provider in Admin.";
+    case "language-not-supported":
+      return "This browser cannot recognize the selected variety. Choose another variety in Settings or configure transcription.";
+    default:
+      return reason instanceof Error
+        ? reason.message
+        : "Speech recognition stopped. Try again.";
+  }
+}
+
+export function openMicrophone() {
+  if (!window.isSecureContext)
+    throw Error(
+      "Open Rumbo over HTTPS or on localhost to use your microphone.",
+    );
+  if (!navigator.mediaDevices?.getUserMedia)
+    throw Error(
+      "Microphone access is unavailable in this browser. Open the site directly in a modern browser.",
+    );
+  // Ask the browser inside the user gesture, before any requests to the API.
+  return navigator.mediaDevices.getUserMedia({ audio: true });
+}
+
+export function release(stream?: MediaStream) {
+  stream?.getTracks().forEach((track) => track.stop());
+}

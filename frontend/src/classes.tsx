@@ -72,7 +72,7 @@ function Study({
           <small>
             All exercises passed. This record carries no accreditation.
           </small>
-          {!assignment && !r.reviewed && (
+          {!assignment && !r.review && (
             <Form
               label="Submit review"
               submit={(d) => act("review", { ...d, id: r.id })}
@@ -86,6 +86,17 @@ function Study({
                 </select>
               </label>
               <Input name="text" label="Your review" />
+            </Form>
+          )}
+          {!assignment && r.review && (
+            <small>Your review · {r.review.status}</small>
+          )}
+          {!assignment && r.review?.status === "blocked" && (
+            <Form
+              label="Appeal review decision"
+              submit={(d) => act("appeal", { ...d, id: r.review.id })}
+            >
+              <Input name="text" label="Why should the moderator reconsider?" />
             </Form>
           )}
         </>

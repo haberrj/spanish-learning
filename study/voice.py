@@ -4,6 +4,9 @@ import base64
 import io
 import json
 import re
+import shutil
+import struct
+import subprocess
 import time
 import uuid
 import wave
@@ -18,11 +21,62 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import tutor, watchdog
+from .acoustics import cues
 from .learning import prefs
 from .models import AIModel, Conversation, Task
 from .packs import account, owned, pack, track
-from .platform import number, require, string
+from .platform import limit, number, require, string
 from .providers import providers, request_for
+
+
+def builtin_voice(text, dialect):
+    """Run a local speech engine without a shell or external provider."""
+    voice = "he" if dialect == "he-IL" else "es" if dialect == "es-ES" else "es-419"
+    exe = shutil.which("espeak-ng")
+    if not exe:
+        raise watchdog.Unavailable(
+            "Install a matching system voice or eSpeak NG on the server."
+        )
+    try:
+        # Only plain text goes to stdin. No SSML or command-line input from learners.
+        plain = " ".join(text.replace("[", " ").replace("]", " ").split())
+        if not plain or len(plain) > 360 or not all(c.isprintable() for c in plain):
+            raise ValueError()
+        result = subprocess.run(
+            [exe, "--stdout", "--stdin", "-b", "1", "-v", voice],
+            input=plain.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=True,
+        )
+        audio = bytearray(result.stdout)
+        if not (
+            44 < len(audio) <= 8 * 1024 * 1024
+            and audio[:4] == b"RIFF"
+            and audio[36:40] == b"data"
+        ):
+            raise ValueError()
+        # A non-seekable output stream has placeholder WAV sizes.
+        struct.pack_into("<I", audio, 4, len(audio) - 8)
+        struct.pack_into("<I", audio, 40, len(audio) - 44)
+        return base64.b64encode(audio).decode("ascii")
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise watchdog.Unavailable(
+            "The built-in voice could not read this selection."
+        ) from None
+
+
+@api_view(["POST"])
+def local_speech(request):
+    text = string(request.data, "text", 360)
+    limit("local-speech", request.user.pk, 50, 60)
+    try:
+        return Response(
+            {"audio": builtin_voice(text, prefs(track(request.user))["dialect"])}
+        )
+    except watchdog.Unavailable as exc:
+        return Response({"detail": str(exc)}, status=503)
 
 
 def sample_wav():
@@ -141,11 +195,13 @@ def pronunciation(request):
         fluency = score(result, "FluencyScore")
         if fluency is None:
             raise ValueError()
+        observations = cues(content, result["Words"])
         row.success = True
         row.failure = ""
         return Response(
             dict(
                 fluency=fluency,
+                observations=observations,
                 prosody=score(result, "ProsodyScore"),
                 practice=weak[:6],
                 dialect=dialect,

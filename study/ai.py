@@ -49,14 +49,13 @@ def validate_grade(data):
     )
 
 
-def grade(user, q, answer, *, assessment):
-    plan = route(Task.ASSESSMENT if assessment else Task.CORRECTION)
+def grading_prompt(q, answer, explanation="English"):
     context = {
         "skill": q["skill"],
         "level": BANDS[q["level"]],
         "task": q["prompt"],
         "answer": answer,
-        "explanationLanguage": track(user).preferences.get("explanation", "English"),
+        "explanationLanguage": explanation,
     }
     rubric = """Evaluate Spanish at the requested CEFR band. Return integer
     score 0 (unrelated or incomprehensible), 1 (partial), 2 (achieves goal with substantive errors),
@@ -69,6 +68,14 @@ def grade(user, q, answer, *, assessment):
         "writing": " For writing, weigh task completion, grammatical control, vocabulary and cohesion equally.",
         "speaking": " For a spoken transcript, weigh relevance, vocabulary and structure. Never score delivery from text.",
     }.get(q["skill"], "")
+    return rubric, context
+
+
+def grade(user, q, answer, *, assessment):
+    plan = route(Task.ASSESSMENT if assessment else Task.CORRECTION)
+    rubric, context = grading_prompt(
+        q, answer, track(user).preferences.get("explanation", "English")
+    )
     request_id = uuid.uuid4()
     result = structured(
         user, plan, rubric, context, validate_grade, request_id=request_id

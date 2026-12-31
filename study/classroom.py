@@ -105,6 +105,12 @@ def classroom_data(a):
         Q(member__in=roster) | Q(member__in=memberships.filter(status="active"))
     ).select_related("revision", "member__room")
     enrolled = entitled(a).select_related("revision")
+    my_reviews = {
+        row.pop("enrollment__revision__course_id"): row
+        for row in Review.objects.filter(
+            enrollment__student=a, enrollment__revision__course__language=lang
+        ).values("id", "status", "enrollment__revision__course_id")
+    }
     courses = Course.objects.filter(
         language=lang, status="published", published__isnull=False
     ).select_related("published", "teacher__user")
@@ -230,7 +236,8 @@ def classroom_data(a):
                 lesson=public_revision(e.revision),
                 completed=e.completed,
                 awarded=e.awarded,
-                reviewed=Review.objects.filter(enrollment=e).exists(),
+                review=my_reviews.get(e.revision.course_id),
+                reviewed=e.revision.course_id in my_reviews,
             )
             for e in enrolled
         ],
@@ -433,6 +440,8 @@ def act(a, op, d):
             (obj.teacher if model == Course else obj.enrollment.student) != a,
             "Another moderator must review your submission.",
         )
+        if model == Review:
+            require(obj.enrollment.revision.course.teacher_id != a.pk)
         if model == Course:
             require(
                 obj.published_id and obj.status in ("pending", "published", "blocked")
@@ -486,6 +495,7 @@ def act(a, op, d):
             assignment.save()
         pk = rev.pk
     elif op == "review":
+        Account.objects.select_for_update().get(pk=a.pk)
         e = get(entitled(a), pk=uid(d), awarded__isnull=False)
         require(
             e.revision.course.teacher != a

@@ -19,6 +19,7 @@ urlpatterns = [
     path("api/v1/account/<slug:op>", accounts.public_account),
     path("api/v1/area/<slug:section>", api.area),
     path("api/v1/do/<slug:op>", api.action),
+    path("api/v1/local-speech", voice.local_speech),
     path("api/v1/live", voice.live),
     path("api/v1/pronunciation", voice.pronunciation),
     path("api/v1/metrics", operations.report),

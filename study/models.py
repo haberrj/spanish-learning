@@ -498,6 +498,16 @@ class Order(Entity):
     referral = models.UUIDField(null=True)
 
 
+class SubscriptionInvoice(models.Model):
+    """Paid invoices are separate from access periods and one-time course orders."""
+
+    id = models.CharField(primary_key=True, max_length=128)
+    order = models.ForeignKey(Order, on_delete=models.PROTECT)
+    currency = models.CharField(max_length=3)
+    amount = models.PositiveBigIntegerField()
+    paid = models.DateTimeField(db_index=True)
+
+
 class Receipt(models.Model):
     id = models.CharField(primary_key=True, max_length=128)
     created = models.DateTimeField(auto_now_add=True)

@@ -171,8 +171,10 @@ export function Operations() {
           <h2>Analytics</h2>
           <small>
             Learning statistics include opted-in users. Small groups are hidden.
-            Sales use minor currency units. AI cost estimates exclude unpriced
-            calls.
+            Sales and paid invoices show gross amounts in minor currency units.
+            Select All to include subscriptions. Progress compares each
+            learner’s first and last completed estimates for a skill in this
+            period. AI cost estimates exclude unpriced calls.
           </small>
           <Form
             label="Run report"

@@ -22,7 +22,7 @@ Compose uses a new project named `rumbo`, a private PostgreSQL service, and a we
 
 ## New web features
 
-- In **Settings**, choose a language, theme, interface locale and optional AI or microphone permissions. These permissions start off. Existing users need to opt in again. Manage MFA, spending limits and sessions here.
+- Select your profile initial to open **Settings**. Choose a language, theme, interface locale and optional AI or microphone permissions. These permissions start off. Existing users need to opt in again. Manage MFA, spending limits and sessions here.
 - In **Trainers**, study verb forms, listen to regional passages and create personal flashcards. Use Anki plain text with one tab between front and back. The offline page downloads the current lesson pack and up to 500 cards.
 - In **Classes**, learners review invitations and course listings. Assign the Django permission study.teach to unlock Manage and Studio. A separate moderator approves listings. Registration, payments and advertising are disabled by default.
 - In **Help**, send private support requests or suggest features. Grant study.analytics to view **Operations**, study.support to answer tickets and study.moderate to handle reviews and listings.
@@ -111,7 +111,9 @@ Register `ollama`, `qwen2.5:7b` and **Chat Completions · JSON** in Admin. Choos
 
 ### Voice and data handling
 
-- Microphone access requires localhost or HTTPS and browser permission. Turn-based voice input uses browser speech recognition by default, which may rely on a remote service. Browser speech synthesis uses an available Spanish voice. If the device lacks support, configure the corresponding provider model.
+- Open the site on localhost, 127.0.0.1 or HTTPS. In a speaking exercise or conversation, click **Enable microphone** and allow access in the browser. The first permission check releases the microphone immediately. Click **Speak** to dictate. To check the signal, select your profile initial and use **Check microphone**. This eight-second level check stays on the device.
+- If Chrome previously blocked the microphone, select the site controls next to the address, allow Microphone and reload. Check the operating system permissions too. Native browser recognition may use a remote service. Configure the transcription route if the browser lacks a working speech service.
+- Playback tries the enabled synthesis provider, then matching device voices. Remote browser voices require audio permission. The Docker image includes a local eSpeak NG fallback for machines without a matching voice. It synthesizes plain text on your own server with no AI key or speech quota. If running outside Docker, install the espeak-ng executable for the same fallback.
 - With server transcription, recordings are capped at one minute in the UI and 8 MB in the API. Audio passes to the provider and is not retained by Rumbo. Transcript grading covers wording. The separate read-aloud option requires an approved audio model and dialect. Voice input can be re-recorded before submission.
 - A backup or reviewer may receive the same data as the primary model. Conversation can include preferences, recent turns, confirmed memories and selected story data. Separate chat correction calls include the latest message, level, dialect and explanation language. Separate memory extraction receives only the latest message. Each provider has its own data handling terms.
 - Persistent tutor memory starts off. Enable it in Settings. Suggestions remain pending until approved under **My library → Tutor memory**. Edit or delete memories there. Only the 15 most recently updated confirmed entries are included.
@@ -163,7 +165,7 @@ python -m playwright install chromium
 python e2e.py
 ```
 
-The browser smoke test starts its own temporary server and SQLite database. It exercises login, dashboard, practice, feedback, library, journaling, test resume, conversation, preferences, mobile navigation, administration and logout. It registers two models in Admin, routes a conversation and corrections through local HTTP fixtures, and checks the usage report. Speech input is simulated. The API tests mock provider HTTP responses. To exercise PostgreSQL, supply a test DATABASE_URL with permission to create a test database.
+The browser smoke test starts its own temporary server and SQLite database. It exercises login, dashboard, practice, feedback, library, journaling, test resume, conversation, preferences, mobile navigation, administration and logout. It registers three models in Admin and routes conversation, correction and transcription through local HTTP fixtures. The browser requests a synthetic input device, tests blocked permission, exercises MediaRecorder and WAV conversion, simulates native recognition, checks microphone release and plays a real local voice sample when eSpeak NG is installed. The API tests mock provider HTTP responses. To exercise PostgreSQL, supply a test DATABASE_URL with permission to create a test database.
 
 ## Implementation map
 

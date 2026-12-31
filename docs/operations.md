@@ -4,7 +4,7 @@
 
 1. Stop writes and take a verified PostgreSQL dump and a protected copy of the current deployment configuration. Retain the old image or commit. Keep the existing database password and signing key.
 2. Before migrating an existing 0002 installation, put an independent Fernet key in DATA_KEYS. Generate one with the command below and save it outside Git. New local environments get one from init_env.py. Restrict the environment file to its owner.
-3. Rehearse on an isolated copy. Apply migrations 0003 through 0006 together. The fourth migration is one-way. It encrypts the original values and copies the temporary-chat flag. Existing progress defaults to Spanish. Expect users to sign back in and opt in to AI and audio.
+3. Rehearse on an isolated copy. Apply migrations 0003 through 0007 together. The fourth migration is one-way. It encrypts the original values and copies the temporary-chat flag. Existing progress defaults to Spanish. Expect users to sign back in and opt in to AI and audio.
 4. Check a test account, a saved note, a resumed test, both language tracks and a teacher invitation. Start the worker, verify /health/ready and keep the previous backup until recovery is proven.
 
 ~~~sh
@@ -36,13 +36,17 @@ Account data, enrollment, review and billing state share a dedicated Rumbo Postg
 - VIDEO_ORIGIN must be an HTTPS host that accepts a random path per room. Require host-side admission controls. Participants can request a link from ten minutes before the booking until its end. Cancelled or revoked bookings rotate the room ID. External video access already granted must be terminated by that provider.
 - The browser stores theme and interface preferences. Offline mode caches a public shell and stores lessons and cards under a separate passphrase. Clients retain one encrypted copy until erased locally. No payment, session or provider tokens are copied into it.
 
+## Comparing graders
+
+Run `python manage.py benchmark_tutor --account demo --models 1 2 --task assessment` with a dedicated test account and the model IDs from Admin. The default preview reports the number of calls without sending anything. Add `--run` for a metered comparison using the account's AI consent, limits and selected learning language. Use `--task correction` to compare practice grading. The five fixed cases include matched language variants, an unrelated answer and a partial response. They use the actual grading rubric. Output includes score differences, errors, median latency and estimated spend when available. Run this on staging to keep synthetic usage out of live reports. The sample is a regression check. It cannot establish fairness or CEFR validity.
+
 ## Commercial and legal gates
 
 Keep registration, billing and advertising off during a private evaluation. Fill OPERATOR, CONTACT, PROVIDER_NOTICE, MERCHANT and TERMS after qualified review. Resolve consumer rights, cancellation and withdrawal, tax registration, marketplace reporting, seller eligibility, identity checks, licensing and disputes. Review processor agreements, international transfers, audio retention, consent withdrawal, cookie use, backup expiry, minors and data subject requests. Verify deletion and financial retention requirements. Review app-store policies separately if a native client is commissioned.
 
 There are no default prices or revenue share. The current adapter assumes hosted Stripe Checkout, a portal and Connect destination charges. Use test credentials and a separate webhook signing secret. Set STRIPE_KEY, STRIPE_WEBHOOK_SECRET, an approved recurring PREMIUM_PRICE ID, an explicit allowlist in CURRENCIES and an approved COMMISSION_BPS. Restrict currencies to those with supported minor-unit handling. Catalog prices are integers in minor units. Review every seller and listing. Enable Stripe Tax and the portal, verify tax-inclusive prices and seller agreements, and decide who is merchant of record before enabling any paid listing.
 
-Send checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.expired, account.updated, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted, charge.refunded, charge.dispute.created and charge.dispute.closed events to /api/v1/stripe. Verify Connect event routing and signing secret configuration with your provider. This adapter currently accepts one signing secret. Reconcile renewal revenue, partial refunds and disputes externally. Rehearse checkout failures, cancellation, refund, duplicate events, late events, seller deactivation and chargebacks before public use.
+Send invoice.paid, checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.expired, account.updated, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted, charge.refunded, charge.dispute.created and charge.dispute.closed events to /api/v1/stripe. Verify Connect event routing and signing secret configuration with your provider. This adapter currently accepts one signing secret. Paid invoices are counted once by invoice ID and payment date. They never grant access. Subscription events control access. Reconcile all gross amounts, taxes, partial refunds and disputes externally. Use a dedicated provider project for this application. Rehearse checkout failures, cancellation, refund, duplicate events, late events, seller deactivation and chargebacks before public use.
 
 ## Environments and delivery
 

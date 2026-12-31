@@ -23,6 +23,7 @@ from . import jobs, voice
 from .models import (
     Account,
     AIModel,
+    Attempt,
     Audit,
     Card,
     Conversation,
@@ -33,7 +34,9 @@ from .models import (
     Note,
     Order,
     Receipt,
+    Run,
     Slot,
+    SubscriptionInvoice,
     TaskRoute,
     Usage,
 )
@@ -292,6 +295,15 @@ class PlatformTests(TestCase):
         review = self.post("review", id=enrollment, text="nice", stars=5)["id"]
         self.assertEqual(self.area()["catalog"][0]["reviews"], [])
         self.login(self.mod)
+        self.post("moderate", kind="review", id=review, approve=False)
+        self.login(self.student)
+        self.assertEqual(
+            self.area()["enrolled"][0]["review"], {"id": review, "status": "blocked"}
+        )
+        self.post("appeal", id=review, text="Please reconsider")
+        self.login(self.outside)
+        self.post("appeal", id=review, text="not my review", status=403)
+        self.login(self.mod)
         self.post("moderate", kind="review", id=review, approve=True)
         self.assertEqual(len(self.area()["catalog"][0]["reviews"]), 1)
 
@@ -419,6 +431,219 @@ class PlatformTests(TestCase):
         self.assertEqual(Usage.objects.get().audio_seconds, 1)
         self.post("privacy", audio=False)
         self.assertEqual(send(voice.sample_wav()).status_code, 400)
+
+    def test_audio_cues_use_aligned_signal_and_withhold_uncertain_estimates(self):
+        import io
+        import math
+        import struct
+        import wave
+
+        from .acoustics import cues
+
+        def tone(freq, gain):
+            return b"".join(
+                struct.pack(
+                    "<h", round(gain * math.sin(2 * math.pi * freq * i / 16000))
+                )
+                for i in range(3200)
+            )
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setparams((1, 2, 16000, 0, "NONE", ""))
+            w.writeframes(
+                tone(150, 3000)
+                + tone(150, 900)
+                + bytes(9600)
+                + tone(150, 1500)
+                + tone(200, 1500)
+            )
+        words = [
+            dict(
+                Word="Hola",
+                Offset=0,
+                Duration=4000000,
+                Syllables=[
+                    dict(Offset=0, Duration=2000000),
+                    dict(Offset=2000000, Duration=2000000),
+                ],
+            ),
+            dict(Word="Mar", Offset=7000000, Duration=4000000),
+        ]
+        self.assertEqual(
+            cues(buf.getvalue(), words),
+            {
+                "emphasis": {"word": "Hola", "syllable": 1},
+                "pause": {"ms": 300, "before": "Mar"},
+                "intonation": "rising",
+            },
+        )
+        self.assertEqual(cues(buf.getvalue(), list(reversed(words))), {})
+        self.assertEqual(cues(voice.sample_wav(), words[:1]), {})
+        self.assertEqual(cues(buf.getvalue(), [dict(Word="Hola")]), {})
+
+    @patch("study.watchdog.httpx.post")
+    def test_fixed_benchmark_is_opt_in_and_metered(self, post):
+        from io import StringIO
+
+        self.post("privacy", ai=True)
+        self.post("/note", text="PRIVATE NOTE")
+        model = AIModel.objects.create(
+            model="fixture", provider="default", input_rate=1, output_rate=2
+        )
+
+        def run(*extra):
+            out = StringIO()
+            call_command(
+                "benchmark_tutor",
+                "--account",
+                "student",
+                "--models",
+                str(model.pk),
+                *extra,
+                stdout=out,
+            )
+            return json.loads(out.getvalue())
+
+        self.assertEqual(run()["sent"], 0)
+        self.assertFalse(post.called)
+        post.side_effect = [
+            httpx.Response(
+                200,
+                request=httpx.Request("POST", "https://example.org"),
+                json=dict(
+                    choices=[
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    dict(score=n, reliable=True, explanation="ok")
+                                )
+                            }
+                        }
+                    ],
+                    usage=dict(prompt_tokens=10, completion_tokens=5),
+                ),
+            )
+            for n in (4, 3, 4, 2, 0)
+        ]
+        data = run("--run")
+        self.assertEqual(
+            (data["passed"], data["variant_gap"], data["errors"]), (4, 1, 0)
+        )
+        self.assertAlmostEqual(float(data["estimated_usd"]), 0.0001)
+        self.assertNotIn("PRIVATE NOTE", str(post.call_args_list))
+        self.assertEqual(Usage.objects.count(), 5)
+        self.assertFalse(self.state()["history"])
+
+    def test_private_idea_text_never_enters_moderated_public_summary(self):
+        idea = self.post("idea", text="PRIVATE")["id"]
+        self.login(self.mod)
+        self.post("resolve", id=idea, reply="Suggestion for the community")
+        self.login(self.outside)
+        self.post("vote", id=idea)
+        self.post("vote", id=idea)
+        public = self.area("help")
+        self.assertEqual(
+            public["ideas"],
+            [dict(id=idea, reply="Suggestion for the community", count=1)],
+        )
+        self.assertNotIn("PRIVATE", str(public))
+
+    def test_paired_progress_hides_small_groups_and_excludes_opt_out(self):
+        self.login(self.mod)
+        for i in range(6):
+            a = self.actor(f"learner{i}")
+            a.settings = {"analytics": i < 5}
+            a.save()
+            for band in (1, 2 if i < 5 else 6):
+                run = Run.objects.create(
+                    user=a.user,
+                    sequence=["reading"],
+                    mode="skill",
+                    finished=True,
+                    result={"scores": {"reading": band}},
+                )
+                Attempt.objects.create(
+                    user=a.user,
+                    run=run,
+                    skill="reading",
+                    topic="assessment",
+                    item="test",
+                    level=band,
+                    prompt="sample",
+                    answer="yes",
+                    score=1,
+                    xp=10,
+                )
+            if i == 3:
+                self.assertEqual(
+                    self.client.get("/api/v1/metrics").json()["progression"], []
+                )
+        self.assertEqual(
+            self.client.get("/api/v1/metrics").json()["progression"],
+            [dict(language="es", skill="reading", learners=5, mean_change=1)],
+        )
+        self.assertNotIn("progression", self.client.get("/api/v1/summary").json())
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="test-events", STRIPE_KEY="")
+    def test_renewals_are_counted_once_and_do_not_grant_access(self):
+        self.student.customer = "cus_test"
+        self.student.save()
+        order = Order.objects.create(
+            buyer=self.student, subscription="sub_123", status="inactive"
+        )
+        ts = int(time.time())
+        obj = dict(
+            id="in_123",
+            customer="wrong",
+            status="paid",
+            amount_paid=500,
+            currency="eur",
+            status_transitions={"paid_at": ts},
+            parent={
+                "type": "subscription_details",
+                "subscription_details": {"subscription": "sub_123"},
+            },
+        )
+
+        def deliver(event_id):
+            payload = json.dumps(
+                dict(
+                    id=event_id,
+                    type="invoice.paid",
+                    created=ts,
+                    livemode=False,
+                    data=dict(object=obj),
+                )
+            ).encode()
+            sig = hmac.new(
+                b"test-events", str(ts).encode() + b"." + payload, hashlib.sha256
+            ).hexdigest()
+            return self.client.post(
+                "/api/v1/stripe",
+                payload,
+                content_type="application/json",
+                HTTP_STRIPE_SIGNATURE=f"t={ts},v1={sig}",
+            ).status_code
+
+        self.assertEqual(deliver("a"), 400)
+        self.assertEqual(SubscriptionInvoice.objects.count(), 0)
+        obj["customer"] = "cus_test"
+        self.assertEqual(deliver("a"), 200)
+        self.assertEqual(deliver("b"), 200)
+        obj.update(id="in_456", subscription="sub_123", parent=None)
+        self.assertEqual(deliver("c"), 200)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "inactive")
+        self.assertEqual(len(self.client.get("/api/v1/export").json()["invoices"]), 2)
+        self.login(self.mod)
+        self.assertEqual(
+            self.client.get("/api/v1/summary").json()["subscriptions"],
+            [dict(currency="eur", invoices=2, gross_minor=1000)],
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/metrics?language=es").json()["subscriptions"], []
+        )
 
     def test_support_analytics_and_privacy(self):
         self.post("support", text="PRIVATE MESSAGE")

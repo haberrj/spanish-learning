@@ -31,6 +31,8 @@ jobs:
       - name: Install and build
         run: |
           echo "SECRET_KEY=$(openssl rand -hex 40)" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends espeak-ng
           pip install -r requirements.txt playwright
           python -m playwright install --with-deps chromium
           cd frontend
@@ -87,6 +89,7 @@ jobs:
               python -c "import psycopg, zoneinfo; zoneinfo.ZoneInfo(\"Europe/Berlin\")"
               python manage.py migrate --noinput
               python manage.py check
+              python manage.py shell -c "from study.voice import builtin_voice; print(len(builtin_voice(\"Hola\", \"es-MX\")))"
               python manage.py studio_worker --once
             '
       - name: Generate CycloneDX SBOM

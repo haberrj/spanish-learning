@@ -384,9 +384,10 @@ function App() {
           {Object.entries(routes)
             .filter(
               ([k]) =>
-                k !== "operations" ||
-                s.account.analytics ||
-                s.account.moderator,
+                k !== "settings" &&
+                (k !== "operations" ||
+                  s.account.analytics ||
+                  s.account.moderator),
             )
             .map(([k, [name, Icon]]) => (
               <button
@@ -408,8 +409,20 @@ function App() {
             </a>
           )}
           <div className="row">
-            <span className="initial">{s.name[0].toUpperCase()}</span>
-            <strong>{s.name}</strong>
+            <button
+              type="button"
+              className="profile-link"
+              aria-label={t("Settings")}
+              title={t("Settings")}
+              aria-current={page === "settings" ? "page" : undefined}
+              onClick={() => go("settings")}
+            >
+              <span className="initial" aria-hidden="true">
+                {s.name[0].toUpperCase()}
+              </span>
+              <strong>{s.name}</strong>
+              <Settings aria-hidden="true" size={16} />
+            </button>
             <button
               className="link"
               aria-label={t("Sign out")}

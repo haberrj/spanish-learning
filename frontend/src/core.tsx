@@ -1,4 +1,4 @@
-import { recording } from "./audio";
+import { recording, micProblem, openMicrophone, release } from "./audio";
 import { createContext, useContext, useState, useRef, useEffect } from "react";
 import {
   BookOpen,
@@ -98,7 +98,11 @@ export interface State {
   }[];
   series: { day: string; xp: number }[];
 }
-export async function api(op: string, data?: RecordData | FormData) {
+export async function api(
+  op: string,
+  data?: RecordData | FormData,
+  signal?: AbortSignal,
+) {
   const csrf =
     document.cookie
       .split("; ")
@@ -106,6 +110,7 @@ export async function api(op: string, data?: RecordData | FormData) {
       ?.split("=")[1] || "";
   const file = data instanceof FormData;
   const resp = await fetch("/api/" + op, {
+    signal,
     method: data ? "POST" : "GET",
     headers: {
       "X-CSRFToken": csrf,
@@ -191,48 +196,154 @@ export function Field({
     </label>
   );
 }
-let currentAudio: HTMLAudioElement | undefined;
-let playback = 0;
+let playback: AbortController | undefined;
 export function stopPlayback() {
-  playback++;
-  window.speechSynthesis?.cancel();
-  currentAudio?.pause();
+  playback?.abort();
+  playback = undefined;
 }
-export async function playSpeech(text: string, s: State, speed: number) {
-  stopPlayback();
-  const token = playback;
-  if (s.speech) {
-    const data = await api("speech", { text });
-    if (playback !== token) return;
-    currentAudio = new window.Audio("data:audio/mpeg;base64," + data.audio);
-    currentAudio.playbackRate = speed;
-    return currentAudio.play();
+
+async function browserVoice(s: State, signal: AbortSignal) {
+  const engine = window.speechSynthesis;
+  if (!engine || !window.SpeechSynthesisUtterance) return;
+  if (!engine.getVoices().length) {
+    await new Promise<void>((resolve) => {
+      function ready() {
+        clearTimeout(timer);
+        engine.removeEventListener("voiceschanged", ready);
+        signal.removeEventListener("abort", ready);
+        resolve();
+      }
+      const timer = window.setTimeout(ready, 750);
+      engine.addEventListener("voiceschanged", ready);
+      signal.addEventListener("abort", ready);
+    });
   }
-  if (!window.speechSynthesis)
-    throw Error(
-      "Speech playback unavailable. Configure speech synthesis or try another device.",
+  const voices = engine
+    .getVoices()
+    .filter(
+      (v) =>
+        (v.localService || s.account.options.audio) &&
+        v.lang.toLowerCase().split(/[-_]/)[0] === s.language,
     );
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = s.prefs.dialect;
-  u.rate = speed;
-  const voices = speechSynthesis.getVoices();
-  const voice =
-    voices.find((v) => v.lang === u.lang) ||
-    voices.find((v) => v.lang.startsWith(s.language));
-  if (voice) u.voice = voice;
+  return (
+    voices.find(
+      (v) =>
+        v.lang.toLowerCase().replace("_", "-") ===
+        s.prefs.dialect.toLowerCase(),
+    ) ||
+    voices.find((v) => v.localService) ||
+    voices[0]
+  );
+}
+
+function speakPart(
+  text: string,
+  voice: SpeechSynthesisVoice,
+  speed: number,
+  signal: AbortSignal,
+) {
   return new Promise<void>((resolve, reject) => {
-    u.onend = () => resolve();
-    u.onerror = (e) =>
-      ["interrupted", "canceled"].includes(e.error)
-        ? resolve()
-        : reject(
-            Error(
-              "Install a matching system voice or configure speech synthesis.",
-            ),
-          );
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voice;
+    u.lang = voice.lang;
+    u.rate = speed;
+    const finish = (failed = false) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      u.onend = u.onerror = u.onstart = null;
+      if (failed) reject(Error("The system voice is unavailable."));
+      else resolve();
+    };
+    const cancel = () => {
+      finish();
+      speechSynthesis.cancel();
+    };
+    const timer = window.setTimeout(() => {
+      finish(true);
+      speechSynthesis.cancel();
+    }, 3000);
+    signal.addEventListener("abort", cancel);
+    u.onstart = () => clearTimeout(timer);
+    u.onend = () => finish();
+    u.onerror = () => finish(true);
+    if (speechSynthesis.paused) speechSynthesis.resume();
     speechSynthesis.speak(u);
   });
 }
+
+function playFile(
+  data: string,
+  type: string,
+  speed: number,
+  signal: AbortSignal,
+) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const audio = new window.Audio("data:audio/" + type + ";base64," + data);
+    audio.playbackRate = speed;
+    const finish = (reason?: unknown) => {
+      signal.removeEventListener("abort", cancel);
+      audio.onended = audio.onerror = null;
+      audio.pause();
+      if (reason) reject(reason);
+      else resolve();
+    };
+    const cancel = () => finish();
+    signal.addEventListener("abort", cancel);
+    audio.onended = () => finish();
+    audio.onerror = () => finish(Error("The audio could not be decoded."));
+    audio.play().catch(finish);
+  });
+}
+
+export async function playSpeech(text: string, s: State, speed: number) {
+  stopPlayback();
+  const controller = (playback = new AbortController());
+  const signal = controller.signal;
+  if (s.speech) {
+    try {
+      const data = await api("speech", { text }, signal);
+      return await playFile(data.audio, "mpeg", speed, signal);
+    } catch (e) {
+      if (signal.aborted) return;
+      if ((e as Error).name === "NotAllowedError")
+        throw Error("Press Listen to allow playback.");
+    }
+  }
+  // Some Chromium builds expose both speech APIs with no installed voices.
+  let voice = await browserVoice(s, signal);
+  let rest = text.trim();
+  while (rest && !signal.aborted) {
+    const limit = voice ? 170 : 350;
+    let n = rest.length;
+    if (n > limit) {
+      const cut = rest.lastIndexOf(" ", limit);
+      n = cut > 0 ? cut : limit;
+    }
+    const part = rest.slice(0, n);
+    if (voice) {
+      try {
+        await speakPart(part, voice, speed, signal);
+      } catch {
+        voice = undefined;
+        continue;
+      }
+    } else {
+      try {
+        const sample = await api("v1/local-speech", { text: part }, signal);
+        await playFile(sample.audio, "wav", speed, signal);
+      } catch (e) {
+        if (signal.aborted) return;
+        throw e;
+      }
+    }
+    rest = rest.slice(n).trimStart();
+  }
+}
+
 export function Audio({
   text,
   speed,
@@ -268,131 +379,308 @@ export function Audio({
     </>
   );
 }
+function pronunciationFeedback(r: RecordData) {
+  const { pause, emphasis, intonation } = r.observations || {};
+  const feedback = [
+    pause &&
+      "Your longest pause was about " +
+        (pause.ms / 1000).toFixed(1) +
+        " seconds before “" +
+        pause.before +
+        "”. Try linking the words on either side.",
+    emphasis &&
+      "Syllable " +
+        emphasis.syllable +
+        " sounded loudest in “" +
+        emphasis.word +
+        "”. Compare the stress with the example.",
+    intonation &&
+      "Your pitch sounded " +
+        intonation +
+        " on the final word. Listen for the ending in the example.",
+  ].filter(Boolean);
+  return (
+    "Estimated fluency " +
+    r.fluency +
+    "/100. " +
+    (r.prosody == null
+      ? feedback.length
+        ? ""
+        : "No reliable prosody feedback for this recording."
+      : "Combined prosody " + r.prosody + "/100.") +
+    " " +
+    feedback.join(" ") +
+    " " +
+    r.practice
+      .map((p: RecordData) => "Try " + p.sound + " in " + p.word + " again.")
+      .join(" ")
+  );
+}
+
+// The browser permission and the account privacy preference are separate.
+// Access prompts must be triggered by an explicit click, never on page load.
 export function RecordVoice({
   onText,
   reference,
+  checkOnly = false,
 }: {
-  onText: (text: string) => void;
+  onText?: (text: string) => void;
   reference?: string;
+  checkOnly?: boolean;
 }) {
-  const { s } = useStudio();
-  const [live, set] = useState(false),
-    [wait, waiting] = useState(false),
-    [error, setError] = useState("");
-  const handle = useRef<any>(null);
+  const { s, send, busy } = useStudio();
+  const allowed = !!s.account.options.audio;
+  const [phase, setPhase] = useState<
+    "idle" | "opening" | "listening" | "waiting"
+  >("idle");
+  const [error, setError] = useState("");
+  const [status, notify] = useState("");
+  const [level, setLevel] = useState(0);
+  const control = useRef<{ cancel: () => void; stop: () => void } | null>(null);
   useEffect(
     () => () => {
-      const r = handle.current;
-      if (r) {
-        r.onstop = null;
-        r.onresult = null;
-        r.stream?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
-        if (r.state === "recording") r.stop();
-        else r.abort?.();
-      }
+      control.current?.cancel();
     },
-    [],
+    [allowed, reference, s.language],
   );
+  const listening = phase === "listening";
+
   async function record() {
+    if (control.current) {
+      if (listening) control.current.stop();
+      return;
+    }
+    stopPlayback();
     setError("");
+    notify("");
+    setPhase("opening");
+    let stream: MediaStream | undefined,
+      timeout = 0,
+      frame = 0;
+    let cleanup = () => {};
+    const session = { cancel: () => finish(), stop: () => finish() };
+    control.current = session;
+    const active = () => control.current === session;
+    function finish(reason?: unknown) {
+      if (!active()) return;
+      control.current = null;
+      window.clearTimeout(timeout);
+      window.cancelAnimationFrame(frame);
+      release(stream);
+      cleanup();
+      setPhase("idle");
+      setLevel(0);
+      if (reason) setError(micProblem(reason));
+    }
     try {
-      if (!s.account.options.audio)
-        throw Error("Enable audio in Settings before speaking.");
-      if (live) {
-        handle.current.stop();
-        set(false);
+      stream = await openMicrophone();
+      if (!active()) {
+        release(stream);
         return;
       }
-      stopPlayback();
+      if (!allowed) {
+        release(stream);
+        finish();
+        await send("v1/do/privacy", { audio: true }, () =>
+          notify(
+            checkOnly
+              ? "Microphone enabled. Check your input below."
+              : "Microphone ready. Press Speak to start.",
+          ),
+        );
+        return;
+      }
+      if (checkOnly) {
+        const ctx = new AudioContext();
+        cleanup = () => {
+          void ctx.close();
+        };
+        const meter = ctx.createAnalyser();
+        meter.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(meter);
+        await ctx.resume();
+        if (!active()) return;
+        const samples = new Float32Array(meter.fftSize);
+        let peak = 0;
+        function tick() {
+          if (!active()) return;
+          meter.getFloatTimeDomainData(samples);
+          const volume = Math.sqrt(
+            samples.reduce((sum, n) => sum + n * n, 0) / samples.length,
+          );
+          peak = Math.max(peak, volume);
+          setLevel(Math.min(100, Math.round(volume * 600)));
+          frame = requestAnimationFrame(tick);
+        }
+        session.stop = () => {
+          finish();
+          notify(
+            peak > 0.005
+              ? "Microphone working. Sound detected."
+              : "No sound detected. Check the input device and microphone level.",
+          );
+        };
+        setPhase("listening");
+        tick();
+        timeout = window.setTimeout(session.stop, 8000);
+        return;
+      }
       if (s.transcribe || reference) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-        });
-        const r = new MediaRecorder(stream);
-        handle.current = r;
+        if (!window.MediaRecorder)
+          throw Error(
+            "This browser cannot record audio. Try a current browser with MediaRecorder support.",
+          );
+        const recorder = new MediaRecorder(stream);
         const chunks: Blob[] = [];
-        r.ondataavailable = (e) => chunks.push(e.data);
-        r.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          waiting(true);
-          set(false);
-          const fd = new FormData();
-          const mime = r.mimeType.split(";")[0];
+        recorder.ondataavailable = (e) => {
+          if (e.data.size) chunks.push(e.data);
+        };
+        cleanup = () => {
+          recorder.onstop = recorder.ondataavailable = recorder.onerror = null;
+          if (recorder.state !== "inactive") recorder.stop();
+        };
+        recorder.onerror = () =>
+          finish(Error("Recording failed. Check the microphone and retry."));
+        recorder.onstop = async () => {
+          release(stream);
+          window.clearTimeout(timeout);
+          if (!active()) return;
+          setPhase("waiting");
           try {
-            fd.append(
-              "file",
-              await recording(new Blob(chunks, { type: mime })),
-              "speech.wav",
-            );
-            if (reference) {
-              fd.append("reference", reference);
-              const r = await api("v1/pronunciation", fd);
-              onText(
-                "Estimated fluency " +
-                  r.fluency +
-                  "/100. " +
-                  (r.prosody == null
-                    ? "Stress, rhythm and intonation unavailable for this recording."
-                    : "Combined stress, rhythm and intonation " +
-                      r.prosody +
-                      "/100.") +
-                  " " +
-                  r.practice
-                    .map(
-                      (p: RecordData) =>
-                        "Try " + p.sound + " in " + p.word + " again.",
-                    )
-                    .join(" "),
+            if (!chunks.length)
+              throw Error(
+                "Recording too short. Speak for a few seconds and try again.",
               );
-            } else onText((await api("transcribe", fd)).text);
+            const wav = await recording(
+              new Blob(chunks, { type: recorder.mimeType.split(";")[0] }),
+            );
+            if (!active()) return;
+            const form = new FormData();
+            form.append("file", wav, "speech.wav");
+            if (reference) form.append("reference", reference);
+            const result = await api(
+              reference ? "v1/pronunciation" : "transcribe",
+              form,
+            );
+            if (!active()) return;
+            finish();
+            onText?.(reference ? pronunciationFeedback(result) : result.text);
           } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            waiting(false);
+            finish(e);
           }
         };
-        r.start();
-        set(true);
-        setTimeout(() => {
-          if (r.state === "recording") r.stop();
-        }, 60000);
-      } else {
-        const w = window as any;
-        const Engine = w.SpeechRecognition || w.webkitSpeechRecognition;
-        if (!Engine)
-          throw Error(
-            "Speech recognition unavailable. Use a supported browser or configure transcription.",
-          );
-        const r = new Engine();
-        handle.current = r;
-        r.lang = s.prefs.dialect;
-        r.onerror = () => {
-          setError(
-            "Could not hear you. Check microphone access and speech support.",
-          );
-          set(false);
+        session.stop = () => {
+          if (recorder.state === "recording") {
+            setPhase("waiting");
+            recorder.stop();
+          }
         };
-        r.onresult = (e: any) => onText(e.results[0][0].transcript);
-        r.onend = () => set(false);
-        r.start();
-        set(true);
+        recorder.start();
+        setPhase("listening");
+        timeout = window.setTimeout(session.stop, 60000);
+        return;
       }
+      // Chrome's recognizer opens its own input. Release the permission probe
+      // before starting recognition so it never contends for a hardware device.
+      release(stream);
+      const w = window as any;
+      const Engine = w.SpeechRecognition || w.webkitSpeechRecognition;
+      if (!Engine)
+        throw Error(
+          "Microphone access works, but this browser has no speech recognition. Try Chrome or configure a transcription provider in Admin.",
+        );
+      const r = new Engine();
+      r.lang = s.prefs.dialect;
+      r.continuous = false;
+      r.interimResults = true;
+      let transcript = "";
+      cleanup = () => {
+        r.onresult = r.onerror = r.onend = null;
+        try {
+          r.abort();
+        } catch {}
+      };
+      r.onerror = (e: { error: string }) => finish(e.error);
+      r.onresult = (e: any) => {
+        const results = Array.from(e.results) as any[];
+        transcript = results
+          .filter((item) => item.isFinal !== false)
+          .map((item) => item[0].transcript)
+          .join(" ")
+          .trim();
+      };
+      r.onend = () => {
+        if (!active()) return;
+        finish(transcript ? undefined : "no-speech");
+        if (transcript) onText?.(transcript);
+      };
+      session.stop = () => {
+        if (!active()) return;
+        setPhase("waiting");
+        window.clearTimeout(timeout);
+        timeout = window.setTimeout(() => finish("network"), 10000);
+        try {
+          r.stop();
+        } catch (e) {
+          finish(e);
+        }
+      };
+      setPhase("listening");
+      timeout = window.setTimeout(session.stop, 60000);
+      r.start();
     } catch (e) {
-      setError((e as Error).message);
-      set(false);
+      finish(e);
     }
   }
   return (
-    <div>
+    <div className="microphone">
+      {!allowed && (
+        <small>
+          Enable audio for this account. Your browser or a configured speech
+          service may process recordings. This first check requests permission
+          only.
+        </small>
+      )}
       <button
         type="button"
-        className={live ? "coral" : "light"}
-        disabled={wait}
+        className={listening ? "coral" : "light"}
+        disabled={
+          phase === "opening" || phase === "waiting" || (!listening && busy)
+        }
         onClick={record}
       >
-        {live ? <Square size={16} /> : <Mic size={17} />}
-        {live ? "Stop" : wait ? "Transcribing…" : "Speak"}
+        {listening ? <Square size={16} /> : <Mic size={17} />}
+        {listening
+          ? "Stop"
+          : phase === "opening"
+            ? "Opening microphone…"
+            : phase === "waiting"
+              ? reference
+                ? "Scoring…"
+                : "Transcribing…"
+              : !allowed
+                ? "Enable microphone"
+                : checkOnly
+                  ? "Check microphone"
+                  : "Speak"}
       </button>
+      {listening && checkOnly && (
+        <meter
+          min={0}
+          max={100}
+          value={level}
+          aria-label="Microphone input level"
+        />
+      )}
+      <small role="status">
+        {listening
+          ? checkOnly
+            ? "Say a few words. This check stays on your device."
+            : "Listening…"
+          : phase === "opening"
+            ? "Choose Allow if your browser asks."
+            : status}
+      </small>
       {error && <small role="alert">{error}</small>}
     </div>
   );
