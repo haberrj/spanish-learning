@@ -1,3 +1,4 @@
+import type { CookieState } from "./cookies";
 import { recording, micProblem, openMicrophone, release } from "./audio";
 import { createContext, useContext, useState, useRef, useEffect } from "react";
 import {
@@ -47,6 +48,7 @@ export interface Activity {
   xp: number;
 }
 export interface State {
+  cookies: CookieState;
   language: string;
   languages: Record<string, string>;
   pack: RecordData;
@@ -127,6 +129,7 @@ export async function api(
 export const Studio = createContext<{
   s: State;
   go: (page: string) => void;
+  cookieSettings: () => void;
   start: (params: RecordData) => void;
   resume: (run: RecordData) => void;
   send: (

@@ -20,12 +20,23 @@ import {
 
 export function Daily() {
   const { s, start, go } = useStudio();
-  const [time, set] = useState("15"),
+  const earned = s.series.find((day) => day.day === s.today)?.xp || 0;
+  const remaining = Math.max(0, s.prefs.daily - earned);
+  const suggestedMinutes =
+    5 * Math.max(1, Math.min(4, Math.ceil(remaining / 15)));
+  const [time, set] = useState(String(suggestedMinutes)),
     [focus, choose] = useState("Auto");
   const due = s.mastery.filter((m) => m.ready);
-  const ranked = [...skills].sort(
-    (a, b) => (s.scores[a] ?? 0) - (s.scores[b] ?? 0),
-  );
+  const priority = (skill: string) => {
+    const current = s.scores[skill];
+    if (current == null) return -1;
+    return (
+      current +
+      (current >= s.prefs.target ? 2 : 0) +
+      (s.practiced.includes(skill) ? 0.4 : 0)
+    );
+  };
+  const ranked = [...skills].sort((a, b) => priority(a) - priority(b));
   const plan = [
     ...due.map((r) => ({
       skill: r.skill,
@@ -39,7 +50,9 @@ export function Daily() {
         ? "Extra practice"
         : s.scores[k] == null
           ? "Build a baseline"
-          : "Work toward your target",
+          : s.scores[k] >= s.prefs.target
+            ? "Maintain your target level"
+            : "Work toward your target",
     })),
   ];
   const picks = (
@@ -61,6 +74,12 @@ export function Daily() {
       <p>
         {s.prefs.goal} · {due.length} due for review
       </p>
+      <small>
+        {remaining
+          ? remaining +
+            " XP to your goal. We estimate five minutes per activity."
+          : "Daily goal reached. Further practice is optional."}
+      </small>
       <div className="grid2">
         <Field
           label="Minutes available"

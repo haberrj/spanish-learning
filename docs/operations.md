@@ -4,7 +4,7 @@
 
 1. Stop writes and take a verified PostgreSQL dump and a protected copy of the current deployment configuration. Retain the old image or commit. Keep the existing database password and signing key.
 2. Before migrating an existing 0002 installation, put an independent Fernet key in DATA_KEYS. Generate one with the command below and save it outside Git. New local environments get one from init_env.py. Restrict the environment file to its owner.
-3. Rehearse on an isolated copy. Apply migrations 0003 through 0007 together. The fourth migration is one-way. It encrypts the original values and copies the temporary-chat flag. Existing progress defaults to Spanish. Expect users to sign back in and opt in to AI and audio.
+3. Rehearse on an isolated copy. Apply migrations 0003 through 0008 together. The fourth migration is one-way. It encrypts the original values and copies the temporary-chat flag. Existing progress defaults to Spanish. Expect users to sign back in and opt in to AI and audio.
 4. Check a test account, a saved note, a resumed test, both language tracks and a teacher invitation. Start the worker, verify /health/ready and keep the previous backup until recovery is proven.
 
 ~~~sh
@@ -39,6 +39,12 @@ Account data, enrollment, review and billing state share a dedicated Rumbo Postg
 ## Comparing graders
 
 Run `python manage.py benchmark_tutor --account demo --models 1 2 --task assessment` with a dedicated test account and the model IDs from Admin. The default preview reports the number of calls without sending anything. Add `--run` for a metered comparison using the account's AI consent, limits and selected learning language. Use `--task correction` to compare practice grading. The five fixed cases include matched language variants, an unrelated answer and a partial response. They use the actual grading rubric. Output includes score differences, errors, median latency and estimated spend when available. Run this on staging to keep synthetic usage out of live reports. The sample is a regression check. It cannot establish fairness or CEFR validity.
+
+## Cookie preferences
+
+The signed, HTTP-only rumbo_choices cookie remembers browser choices for 180 days. Its version, signature, category availability and account preferences must match. A previous visitor’s opt-in cannot authorize a different account. Increment CONSENT_VERSION in config/settings.py when the purposes or wording materially change. Current-version consent is required both when recording eligibility and when preparing learning reports. Existing activity defaults to excluded. Withdrawal removes report eligibility from previously marked activity. Operational counts and billing records remain separate.
+
+Sign-in, CSRF protection, the choice cookie and explicit settings or offline downloads are the only browser storage used. There are no optional tracking cookies to remove. The poster text is provided directly by the operator. Do not introduce any third-party storage without integrating its consent and cleanup first.
 
 ## Commercial and legal gates
 

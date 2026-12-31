@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from . import ai, api, budget, tutor, watchdog
+from . import accounts, ai, api, budget, tutor, watchdog
 from . import learning as learn
 from .content import SKILLS, curriculum
 from .models import Attempt, Conversation, Mastery, Note, Profile, Run, Usage
@@ -108,7 +108,13 @@ def notes(user):
 def state(request):
     user = request.user
     if not user.is_authenticated:
-        return Response({"name": None, "registration": enabled("registration")})
+        return Response(
+            {
+                "name": None,
+                "registration": enabled("registration"),
+                "cookies": accounts.cookie_state(request),
+            }
+        )
     p = track(user)
     Conversation.objects.filter(
         **owned(user),
@@ -143,6 +149,7 @@ def state(request):
     cfg = learn.prefs(p)
     plans = watchdog.routes()
     a = account(user)
+    cookies = accounts.cookie_state(request, a)
     capabilities = {
         task: bool(
             plan.primary
@@ -156,7 +163,8 @@ def state(request):
             language=p.language,
             pack=PACKS[p.language],
             languages={k: v["native"] for k, v in PACKS.items()},
-            services=api.options(a),
+            cookies=cookies,
+            services=api.options(a, cookies),
             recentCalls=list(
                 Usage.objects.filter(**owned(user), success=True)
                 .order_by("-created")
@@ -358,7 +366,16 @@ def action(request, op):
         elif op in ("submit", "cancel"):
             run = get_object_or_404(Run, **owned(user), pk=data.get("id"))
             if op == "submit":
-                return Response(learn.submit(user, run, data))
+                return Response(
+                    learn.submit(
+                        user,
+                        run,
+                        data,
+                        analytics_version=accounts.analytics_version(
+                            request, account(user)
+                        ),
+                    )
+                )
             run.cancelled = True
             run.save(update_fields=["cancelled"])
         elif op == "clear-chats":
@@ -407,7 +424,13 @@ def action(request, op):
                             "Enter a message of up to 3,000 characters."
                         )
                     chat = tutor.respond(
-                        p, chat, message.strip(), data.get("voice") is True
+                        p,
+                        chat,
+                        message.strip(),
+                        data.get("voice") is True,
+                        analytics_version=accounts.analytics_version(
+                            request, account(user)
+                        ),
                     )
             else:
                 chat = tutor.new_chat(p, data)

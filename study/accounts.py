@@ -20,7 +20,9 @@ from rest_framework.response import Response
 
 from .models import (
     Account,
+    Attempt,
     Course,
+    Enrollment,
     Generated,
     Job,
     Order,
@@ -168,6 +170,109 @@ def public_account(request, op):
     return Response({"detail": "Account updated. You can sign in."})
 
 
+COOKIE_NAME = "rumbo_choices"
+COOKIE_AGE = 180 * 86400
+
+
+@transaction.atomic
+def save_privacy(actor, changes, *, consent_version=None):
+    switches = ("ai", "audio", "ads", "analytics", "reminders", "weekly", "streaks")
+    if not changes or any(
+        k not in switches or type(v) != bool for k, v in changes.items()
+    ):
+        raise ValidationError("Check consent options.")
+    a = Account.objects.select_for_update().get(pk=actor.pk)
+    if changes.get("reminders") or changes.get("weekly"):
+        require(
+            a.verified and a.user.email, "Verify your email before enabling reminders."
+        )
+    a.settings.update(changes)
+    if consent_version is not None:
+        a.settings["consent_version"] = consent_version
+    a.save(update_fields=["settings"])
+    actor.settings = a.settings
+    for key, value in changes.items():
+        audit(a, "allow" if value else "withdraw", key)
+    if changes.get("ai") is False:
+        Generated.objects.filter(account=a).delete()
+    if changes.get("analytics") is False:
+        # Keep the learner's own history. Never re-enrol old activity on opt-in.
+        Attempt.objects.filter(user_id=a.user_id).exclude(analytics_version=0).update(
+            analytics_version=0
+        )
+        Enrollment.objects.filter(student=a).exclude(analytics_version=0).update(
+            analytics_version=0
+        )
+
+
+def cookie_state(request, actor=None):
+    version = settings.CONSENT_VERSION
+    ads_enabled = bool(settings.SPONSOR and enabled("ads", actor))
+    value = request.get_signed_cookie(COOKIE_NAME, default="", max_age=COOKIE_AGE)
+    result = dict(version=version, advertising=ads_enabled, choice=None)
+    parts = value.split(".")
+    if (
+        len(parts) != 4
+        or parts[:2] != [str(version), str(int(ads_enabled))]
+        or parts[2] not in ("0", "1")
+        or parts[3] not in (("0", "1") if ads_enabled else ("0",))
+    ):
+        return result
+    choice = dict(analytics=parts[2] == "1", ads=parts[3] == "1")
+    if actor:
+        # A browser opt-in alone never enables another person's account.
+        saved = actor.settings
+        if any(saved.get(k, False) != v for k, v in choice.items()):
+            return result
+        if any(choice.values()) and saved.get("consent_version") != version:
+            return result
+    result["choice"] = choice
+    return result
+
+
+def analytics_version(request, actor):
+    state = cookie_state(request, actor)
+    return state["version"] if (state["choice"] or {}).get("analytics") else 0
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@csrf_protect
+def cookies(request):
+    actor = account(request.user) if request.user.is_authenticated else None
+    state = cookie_state(request, actor)
+    d = request.data
+    if (
+        not isinstance(d, dict)
+        or set(d) != {"version", "analytics", "ads"}
+        or type(d["version"]) is not int
+        or d["version"] != state["version"]
+        or type(d["analytics"]) is not bool
+        or type(d["ads"]) is not bool
+        or (d["ads"] and not state["advertising"])
+    ):
+        raise ValidationError("Cookie options have changed. Reload to review them.")
+    limit("cookie-choice", actor.pk if actor else request.META.get("REMOTE_ADDR"), 60)
+    choice = dict(analytics=d["analytics"], ads=d["ads"])
+    if actor:
+        save_privacy(actor, choice, consent_version=state["version"])
+    response = Response(dict(**state, saved=True))
+    response.data["choice"] = choice
+    value = ".".join(
+        str(int(v))
+        for v in (state["version"], state["advertising"], d["analytics"], d["ads"])
+    )
+    response.set_signed_cookie(
+        COOKIE_NAME,
+        value,
+        max_age=COOKIE_AGE,
+        httponly=True,
+        secure=settings.SESSION_COOKIE_SECURE,
+        samesite="Lax",
+    )
+    return response
+
+
 def security(request, a, op, d):
     user = request.user
     if op == "budget":
@@ -191,20 +296,9 @@ def security(request, a, op, d):
         audit(a, "budget")
         return {}
     if op == "privacy":
-        switches = ("ai", "audio", "ads", "analytics", "reminders", "weekly", "streaks")
-        if not d or any(k not in switches or type(v) != bool for k, v in d.items()):
-            raise ValidationError("Check consent options.")
-        if d.get("reminders") or d.get("weekly"):
-            require(
-                a.verified and user.email,
-                "Verify your email before enabling reminders.",
-            )
-        a.settings.update(d)
-        a.save(update_fields=["settings"])
-        for k, v in d.items():
-            audit(a, "allow" if v else "withdraw", k)
-        if d.get("ai") is False:
-            Generated.objects.filter(account=a).delete()
+        if d.get("ads") or d.get("analytics"):
+            raise ValidationError("Review the current options in Cookie settings.")
+        save_privacy(a, d)
         return {}
     if op == "confirm-mfa":
         limit("activate", a.pk, 10)

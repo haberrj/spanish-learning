@@ -57,6 +57,7 @@ class Run(Owned):
 
 
 class Attempt(Owned):
+    analytics_version = models.PositiveIntegerField(default=0)
     run = models.ForeignKey(Run, on_delete=models.CASCADE, null=True)
     position = models.PositiveSmallIntegerField(default=0)
     skill = models.CharField(max_length=20)
@@ -436,6 +437,7 @@ class Assignment(Entity):
 
 
 class Enrollment(Entity):
+    analytics_version = models.PositiveIntegerField(default=0)
     student = models.ForeignKey(Account, on_delete=models.CASCADE)
     revision = models.ForeignKey(Revision, on_delete=models.CASCADE)
     completed = models.JSONField(default=list)

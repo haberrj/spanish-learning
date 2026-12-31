@@ -1,3 +1,4 @@
+import { Cookies, CookieFooter } from "./cookies";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/dm-sans";
@@ -297,6 +298,13 @@ function Dashboard() {
   );
 }
 function App() {
+  const [showCookies, setCookies] = useState(location.hash === "#cookies");
+  const cookieSettings = () => setCookies(true);
+  function closeCookies() {
+    setCookies(false);
+    if (location.hash === "#cookies")
+      history.replaceState(null, "", location.pathname);
+  }
   const [s, setState] = useState<State>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -367,17 +375,37 @@ function App() {
     send("start", params, resume);
   }
   if (!s) return <main className="access">{error || "Opening Rumbo…"}</main>;
+  const privacy = (
+    <>
+      <CookieFooter open={cookieSettings} />
+      {(showCookies || !s.cookies.choice) && (
+        <Cookies
+          state={s}
+          save={(fresh) => {
+            setState(fresh);
+            closeCookies();
+          }}
+          close={closeCookies}
+        />
+      )}
+    </>
+  );
   if (!s.name)
     return (
-      <Access
-        registration={s.registration}
-        error={error}
-        busy={busy}
-        signIn={(data) => send("login", data)}
-      />
+      <>
+        <Access
+          registration={s.registration}
+          error={error}
+          busy={busy}
+          signIn={(data) => send("login", data)}
+        />
+        {privacy}
+      </>
     );
   return (
-    <Studio.Provider value={{ s, go, start, resume, send, busy }}>
+    <Studio.Provider
+      value={{ s, go, start, resume, send, busy, cookieSettings }}
+    >
       <aside>
         <Brand />
         <nav>
@@ -481,6 +509,7 @@ function App() {
           ) : (
             <SettingsView />
           )}
+          {privacy}
         </div>
       </main>
     </Studio.Provider>

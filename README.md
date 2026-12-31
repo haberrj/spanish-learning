@@ -22,6 +22,8 @@ Compose uses a new project named `rumbo`, a private PostgreSQL service, and a we
 
 ## New web features
 
+On first visit, choose which optional processing to allow. You can reopen **Cookie settings** from the footer or your profile. Learning analytics start off and a sponsor option appears only when enabled.
+
 - Select your profile initial to open **Settings**. Choose a language, theme, interface locale and optional AI or microphone permissions. These permissions start off. Existing users need to opt in again. Manage MFA, spending limits and sessions here.
 - In **Trainers**, study verb forms, listen to regional passages and create personal flashcards. Use Anki plain text with one tab between front and back. The offline page downloads the current lesson pack and up to 500 cards.
 - In **Classes**, learners review invitations and course listings. Assign the Django permission study.teach to unlock Manage and Studio. A separate moderator approves listings. Registration, payments and advertising are disabled by default.

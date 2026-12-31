@@ -232,7 +232,7 @@ def update_test(run, p, q, score):
         run.result.update(scores=p.scores, level=overall(p.scores))
 
 
-def submit(user, run, data):
+def submit(user, run, data, *, analytics_version=0):
     answer = data.get("answer", "")
     if not isinstance(answer, str) or not 0 < len(answer.strip()) <= 3000:
         raise ValidationError("Provide an answer of up to 3,000 characters.")
@@ -293,6 +293,7 @@ def submit(user, run, data):
         p.xp += xp
         p.save()
         attempt = Attempt.objects.create(
+            analytics_version=analytics_version,
             **owned(user),
             run=run,
             position=run.cursor - 1,

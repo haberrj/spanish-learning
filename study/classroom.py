@@ -287,11 +287,16 @@ def draft(a, d):
 
     def check(data):
         try:
+            units = validate_units(data)
+            if len(units) > 4 or len({normalize(u["question"]) for u in units}) != len(
+                units
+            ):
+                raise ai.InvalidOutput()
             return dict(
                 title=string(data, "title", 120),
                 objective=string(data, "objective", 240),
                 band=band,
-                units=validate_units(data),
+                units=units,
             )
         except ValidationError:
             raise ai.InvalidOutput() from None
@@ -310,7 +315,7 @@ def draft(a, d):
 
 
 @transaction.atomic
-def act(a, op, d):
+def act(a, op, d, *, analytics_version=0):
     lang = a.language
     if op in TEACHER:
         require(a.user.has_perm("study.teach"))
@@ -458,9 +463,11 @@ def act(a, op, d):
             price=0,
         )
         require(course.teacher != a)
-        pk = Enrollment.objects.get_or_create(student=a, revision=course.published)[
-            0
-        ].pk
+        pk = Enrollment.objects.get_or_create(
+            student=a,
+            revision=course.published,
+            defaults={"analytics_version": analytics_version},
+        )[0].pk
     elif op == "complete":
         revision = uid(d, "revision")
         assigned = (

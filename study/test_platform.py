@@ -87,10 +87,94 @@ class PlatformTests(TestCase):
     def state(self):
         return self.client.get("/api/v1/state").json()
 
+    @override_settings(SPONSOR="Test sponsor", FEATURES={"ads": True})
+    def test_signed_consent_version_granularity_withdrawal_and_collection(self):
+        def choose(analytics, ads, version=1, status=200):
+            return self.post(
+                "/cookies", version=version, analytics=analytics, ads=ads, status=status
+            )
+
+        def practice(expected):
+            run = self.post("/start", skill="reading")
+            self.post("/submit", id=run["id"], position=0, answer="Example")
+            self.assertEqual(Attempt.objects.latest("id").analytics_version, expected)
+
+        self.assertIsNone(self.state()["cookies"]["choice"])
+        practice(0)
+        choose(True, True)
+        self.assertEqual(self.state()["services"]["sponsor"], "Test sponsor")
+        practice(1)
+        choose(True, False)
+        self.assertEqual(self.state()["services"]["sponsor"], "")
+        self.assertEqual(
+            self.state()["cookies"]["choice"], {"analytics": True, "ads": False}
+        )
+        with override_settings(CONSENT_VERSION=2):
+            self.assertIsNone(self.state()["cookies"]["choice"])
+            choose(True, True, status=400)
+            practice(0)
+        self.client.cookies["rumbo_choices"] = "invalid"
+        self.assertIsNone(self.state()["cookies"]["choice"])
+        practice(0)
+        choose(False, False)
+        self.assertFalse(Attempt.objects.exclude(analytics_version=0).exists())
+        choose(True, False)
+        self.assertFalse(Attempt.objects.exclude(analytics_version=0).exists())
+        self.login(self.outside)
+        self.assertIsNone(self.state()["cookies"]["choice"])
+        self.assertEqual(self.state()["services"]["sponsor"], "")
+
+    def test_anonymous_cookie_choice_is_signed_and_csrf_protected(self):
+        self.client.logout()
+        self.assertFalse(self.state()["cookies"]["advertising"])
+        self.post("/cookies", version=1, analytics=True, ads=True, status=400)
+        self.post("/cookies", version=1, analytics=False, ads=False)
+        self.assertEqual(
+            self.state()["cookies"]["choice"], dict(analytics=False, ads=False)
+        )
+        self.assertTrue(self.client.cookies["rumbo_choices"]["httponly"])
+        self.assertFalse(Audit.objects.filter(action="allow").exists())
+        self.assertEqual(
+            APIClient(enforce_csrf_checks=True)
+            .post(
+                "/api/v1/cookies",
+                dict(version=1, analytics=True, ads=False),
+                format="json",
+            )
+            .status_code,
+            403,
+        )
+        self.login(self.student)
+        self.post("privacy", analytics=True, status=400)
+
     def test_api_contracts(self):
         spec = self.client.get("/api/v1/openapi.json").json()
         self.assertIn("/api/v1/do/assign", spec["paths"])
         self.assertIn("/api/v1/summary", spec["paths"])
+        paths = spec["paths"]
+        ops = [next(iter(item.values()))["operationId"] for item in paths.values()]
+        self.assertEqual(len(ops), len(set(ops)))
+        self.assertEqual(paths["/api/v1/cookies"]["post"]["security"], [])
+        self.assertIn(
+            "multipart/form-data",
+            paths["/api/v1/transcribe"]["post"]["requestBody"]["content"],
+        )
+        self.assertEqual(
+            paths["/api/v1/do/sync"]["post"]["requestBody"]["content"][
+                "application/json"
+            ]["schema"]["properties"]["events"]["items"]["properties"]["token"][
+                "format"
+            ],
+            "uuid",
+        )
+        for url in ("state", "area/classes", "area/training", "area/help", "export"):
+            path = "/api/v1/" + url
+            shape = paths[path]["get"]["responses"]["200"]["content"][
+                "application/json"
+            ]["schema"]
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(set(shape["required"]) <= response.json().keys(), path)
         self.assertEqual(self.state()["language"], "es")
         self.assertEqual(set(self.state()), set(self.client.get("/api/state").json()))
         self.assertEqual(self.client.get("/about/").status_code, 200)
@@ -365,6 +449,52 @@ class PlatformTests(TestCase):
         self.assertEqual(deliver("charge.refunded"), 200)
         self.assertTrue(Enrollment.objects.get().revoked)
 
+    @override_settings(AI_MODEL="fixture")
+    @patch("study.watchdog.httpx.post")
+    def test_teacher_ai_draft_requires_rights_review_and_own_quota(self, post):
+        request = dict(band=2, topic="My café", rights=True)
+        self.post("draft", status=403, **request)
+        self.login(self.teacher)
+        self.post("privacy", ai=True)
+        self.post("draft", status=403, **{**request, "rights": False})
+        self.assertFalse(post.called)
+        unit = dict(text="Agua fría", question="¿Qué bebida?", answer="agua", week=1)
+
+        def result(units):
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", "https://example.org"),
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    dict(
+                                        title="Bebidas",
+                                        objective="Order a drink",
+                                        units=units,
+                                    )
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+        post.side_effect = [result([unit, unit]), result([unit])]
+        self.post("draft", status=400, **request)
+        draft = self.post("draft", **request)
+        self.assertEqual(draft["band"], 2)
+        self.assertEqual(Usage.objects.filter(user=self.teacher.user).count(), 2)
+        self.assertFalse(Course.objects.exists())
+        self.post("save", approved=False, rights="Original", status=403, **draft)
+        draft["title"] = "Bebidas frías"
+        self.post("save", approved=True, rights="Original", **draft)
+        self.assertEqual(
+            self.area()["courses"][0]["versions"][0]["title"], "Bebidas frías"
+        )
+        self.assertEqual(Course.objects.get().status, "private")
+
     @patch("study.watchdog.httpx.post")
     def test_budget_and_cached_ai(self, post):
         model = AIModel.objects.create(
@@ -553,7 +683,7 @@ class PlatformTests(TestCase):
         self.login(self.mod)
         for i in range(6):
             a = self.actor(f"learner{i}")
-            a.settings = {"analytics": i < 5}
+            a.settings = {"analytics": i < 5, "consent_version": 1}
             a.save()
             for band in (1, 2 if i < 5 else 6):
                 run = Run.objects.create(
@@ -564,6 +694,7 @@ class PlatformTests(TestCase):
                     result={"scores": {"reading": band}},
                 )
                 Attempt.objects.create(
+                    analytics_version=1,
                     user=a.user,
                     run=run,
                     skill="reading",

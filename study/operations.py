@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 
+from django.conf import settings
 from django.db import connection
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncMonth
@@ -127,8 +128,12 @@ def report(request, compact=False):
         a, "metrics.summary" if compact else "metrics.report", f"{start}/{end}/{lang}"
     )
     span = (start, end)
-    consent = Account.objects.filter(settings__analytics=True)
-    attempts = Attempt.objects.filter(user_id__in=consent.values("user"))
+    consent = Account.objects.filter(
+        settings__analytics=True, settings__consent_version=settings.CONSENT_VERSION
+    )
+    attempts = Attempt.objects.filter(
+        user_id__in=consent.values("user"), analytics_version=settings.CONSENT_VERSION
+    )
     usage = Usage.objects.filter(created__date__range=span)
     orders = Order.objects.filter(created__date__range=span)
     if lang:
@@ -238,6 +243,7 @@ def report(request, compact=False):
             Enrollment.objects.filter(
                 created__date__range=span,
                 student__in=consent,
+                analytics_version=settings.CONSENT_VERSION,
                 revision__course__language__in=[lang] if lang else PACKS.keys(),
             )
             .values("revision__course__language")

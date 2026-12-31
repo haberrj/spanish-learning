@@ -115,7 +115,12 @@ function Editor({ data, act }: { data: Row; act: Act }) {
     units: [blank],
     rights: "",
   };
-  const [draft, set] = useState<Row>(fresh);
+  const [draft, replace] = useState<Row>(fresh);
+  const [reviewed, approve] = useState(false);
+  function set(next: Row) {
+    approve(false);
+    replace(next);
+  }
   const change = (x: Row) => set({ ...draft, ...x });
   const update = (i: number, x: Row) =>
     change({
@@ -250,14 +255,21 @@ function Editor({ data, act }: { data: Row; act: Act }) {
           key={draft.id || "new"}
           label="Save private revision"
           submit={() =>
-            act("save", { ...draft, id: draft.course, approved: true }, () =>
-              set(fresh),
+            act(
+              "save",
+              { ...draft, id: draft.course, approved: reviewed },
+              () => set(fresh),
             )
           }
         >
           <label>
-            <input type="checkbox" required /> I reviewed the content, answer
-            keys, accessibility and rights.
+            <input
+              type="checkbox"
+              required
+              checked={reviewed}
+              onChange={(e) => approve(e.target.checked)}
+            />{" "}
+            I reviewed the content, answer keys, accessibility and rights.
           </label>
         </Form>
       </section>
@@ -268,7 +280,7 @@ function Editor({ data, act }: { data: Row; act: Act }) {
           </h3>
           {c.sales.map((v: Row) => (
             <p key={v.currency}>
-              {v.sales} sales · {v.gross} {v.currency} minor units · {v.fees}{" "}
+              {v.count} sales · {v.gross} {v.currency} minor units · {v.fees}{" "}
               fees
             </p>
           ))}

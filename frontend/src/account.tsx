@@ -120,16 +120,14 @@ export function Access({
 }
 
 export function Security() {
-  const { s, send } = useStudio();
+  const { s, send, cookieSettings } = useStudio();
   const [key, set] = useState("");
   const opts: Row = {
     ai: "Enable AI requests, grading and provider fallback",
     audio: "Allow microphone, remote speech and pronunciation services",
-    analytics: "Share learning activity for aggregate reports",
     reminders: "Daily email reminder",
     weekly: "Weekly email report",
     streaks: "Display milestones and streaks",
-    ads: "Allow optional sponsor messages",
   };
   return (
     <>
@@ -150,7 +148,17 @@ export function Security() {
         </small>
       </section>
       <section className="card stack">
-        <h2>Privacy & notifications</h2>
+        <h2>Privacy &amp; notifications</h2>
+        <div className="row">
+          <button type="button" className="light" onClick={cookieSettings}>
+            Cookie settings
+          </button>
+          <small>
+            Learning analytics {s.cookies.choice?.analytics ? "on" : "off"}
+            {s.cookies.advertising &&
+              " · Sponsorship " + (s.cookies.choice?.ads ? "on" : "off")}
+          </small>
+        </div>
         <small>
           AI may send your recent conversation and answers to configured
           providers. Recordings pass to speech services and are discarded here.

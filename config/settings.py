@@ -95,6 +95,7 @@ MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "").rstrip("/")
 AI_EXTRA_PROVIDERS = os.getenv("AI_EXTRA_PROVIDERS", "")
 
+CONSENT_VERSION = 1
 ENVIRONMENT = os.getenv("RUMBO_ENV", "development")
 DATA_KEYS = list(filter(None, os.getenv("DATA_KEYS", "").split(",")))
 SITE_URL = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")

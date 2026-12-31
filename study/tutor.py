@@ -111,7 +111,7 @@ def new_chat(p, data):
     return respond(p, chat, "")
 
 
-def respond(p, chat, message, voice=False, streamed=None):
+def respond(p, chat, message, voice=False, streamed=None, *, analytics_version=0):
     cfg = prefs(p)
     if len(chat.turns) > 120:
         raise ValidationError("Start a fresh conversation to continue.")
@@ -225,6 +225,7 @@ def respond(p, chat, message, voice=False, streamed=None):
                 if pattern and cfg["corrections"] != "Off":
                     observe(p.user, skill, pattern, 0.35)
                 Attempt.objects.create(
+                    analytics_version=analytics_version,
                     **owned(p.user),
                     skill=skill,
                     topic=pattern or "Conversation",

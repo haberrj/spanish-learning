@@ -31,10 +31,10 @@ from .models import (
     Usage,
 )
 from .packs import account
-from .platform import audit, enabled, limit, mail, number, require, string, uid
+from .platform import audit, limit, mail, number, require, string, uid
 
 
-def options(a):
+def options(a, cookies):
     return dict(
         billing=payments.available(a),
         subscribe=bool(settings.PREMIUM_PRICE),
@@ -42,7 +42,7 @@ def options(a):
         pronunciation=settings.AUDIO_LOCALES if settings.AUDIO_KEY else [],
         portal=bool(a.customer),
         merchant=settings.MERCHANT,
-        sponsor=settings.SPONSOR if enabled("ads", a) and a.settings.get("ads") else "",
+        sponsor=settings.SPONSOR if (cookies["choice"] or {}).get("ads") else "",
     )
 
 
@@ -64,7 +64,7 @@ def area(request, section):
         return Response(
             {
                 **classroom.classroom_data(a),
-                **options(a),
+                **options(a, accounts.cookie_state(request, a)),
                 "orders": list(
                     Order.objects.filter(buyer=a)
                     .order_by("-created")
@@ -162,7 +162,9 @@ def action(request, op):
     elif op in classroom.ACTIONS:
         if op in ("invite", "review", "report", "appeal", "publish", "complete"):
             limit(op, a.pk, 30)
-        result = classroom.act(a, op, d)
+        result = classroom.act(
+            a, op, d, analytics_version=accounts.analytics_version(request, a)
+        )
     elif op in ("support", "idea"):
         limit("support", a.pk, 10)
         result = {

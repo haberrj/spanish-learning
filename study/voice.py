@@ -20,7 +20,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from . import tutor, watchdog
+from . import accounts, tutor, watchdog
 from .acoustics import cues
 from .learning import prefs
 from .models import AIModel, Conversation, Task
@@ -340,7 +340,14 @@ def live(request):
             for delta in chunks(user, chat, message):
                 reply += delta
                 yield json.dumps({"delta": delta}) + "\n"
-            result = tutor.respond(p, chat, message, True, streamed=reply)
+            result = tutor.respond(
+                p,
+                chat,
+                message,
+                True,
+                streamed=reply,
+                analytics_version=accounts.analytics_version(request, account(user)),
+            )
             yield json.dumps({"chat": chat_data(result)}) + "\n"
         except (watchdog.Unavailable, ValidationError):
             yield (

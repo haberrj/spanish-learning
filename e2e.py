@@ -1,5 +1,6 @@
 """Browser smoke test. Run after building the frontend and installing Playwright."""
 
+import base64
 import json
 import os
 import secrets
@@ -100,6 +101,25 @@ def check(playwright, password, base):
         p.get_by_role("button", name=name, exact=True).first.click()
         p.locator(".working").wait_for(state="hidden")
 
+    dialog = p.get_by_role("dialog", name="Cookie settings")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("checkbox")).not_to_be_checked()
+    p.keyboard.press("Escape")
+    expect(dialog).to_be_visible()
+    p.set_viewport_size({"width": 360, "height": 740})
+    assert p.evaluate(
+        "document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth"
+    )
+    click("Accept all")
+    expect(dialog).not_to_be_visible()
+    p.reload()
+    p.get_by_label("Username").wait_for()
+    expect(dialog).not_to_be_visible()
+    click("Cookie settings")
+    expect(dialog.get_by_role("checkbox")).to_be_checked()
+    click("Reject nonessential")
+    expect(dialog).not_to_be_visible()
+    p.set_viewport_size({"width": 1366, "height": 920})
     p.get_by_label("Username").fill("learner")
     p.get_by_label("Password").fill(password)
     click("Sign in")
@@ -153,6 +173,16 @@ def check(playwright, password, base):
     click("Finish")
     expect(p.locator("nav").get_by_role("button", name="Settings")).to_have_count(0)
     p.locator(".profile-link .initial").click()
+    click("Cookie settings")
+    expect(dialog.get_by_role("checkbox")).not_to_be_checked()
+    dialog.get_by_role("checkbox").check()
+    click("Save choices")
+    expect(dialog).not_to_be_visible()
+    expect(p.get_by_text("Learning analytics on", exact=True)).to_be_visible()
+    p.locator("footer").get_by_role("button", name="Cookie settings").click()
+    click("Reject nonessential")
+    expect(dialog).not_to_be_visible()
+    expect(p.get_by_text("Learning analytics off", exact=True)).to_be_visible()
     if shutil.which("espeak-ng"):
         p.evaluate("""() => {
           Object.defineProperty(window,"speechSynthesis",{value:undefined,configurable:true});
@@ -187,6 +217,14 @@ def check(playwright, password, base):
     ]:
         click(name)
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    click("Today")
+    profile = p.locator(".profile-link")
+    expect(profile).to_be_visible()
+    expect(profile).to_have_accessible_name("Settings")
+    profile.focus()
+    p.keyboard.press("Enter")
+    expect(p.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
+    expect(p.get_by_role("button", name="Check microphone")).to_be_visible()
     click("Trainers")
     p.get_by_label("Front", exact=True).fill("un café")
     p.get_by_label("Back", exact=True).fill("a coffee")
@@ -227,8 +265,13 @@ def check(playwright, password, base):
     expect(p.locator("html")).to_have_attribute("data-theme", "dark")
     expect(p.get_by_role("combobox", name="Theme")).to_have_value("dark")
     click("Today")
+    p.get_by_role("button", name="Today", exact=True).focus()
     p.keyboard.press("Tab")
-    assert p.evaluate("document.activeElement.tagName !== 'BODY'")
+    expect(p.get_by_role("button", name="Practice", exact=True)).to_be_focused()
+    p.keyboard.press("Enter")
+    expect(p.get_by_role("button", name="Practice", exact=True)).to_have_attribute(
+        "aria-current", "page"
+    )
     findings = []
     p.evaluate(Path("frontend/node_modules/axe-core/axe.min.js").read_text())
     for theme in ("dark", "light"):
@@ -261,7 +304,67 @@ def check(playwright, password, base):
                 page
             )
             if page == "Today":
-                shot = p.screenshot()
+                click("Cookie settings")
+                expect(dialog).to_be_visible()
+                violations = p.evaluate(
+                    """async()=> (await axe.run(document.querySelector('dialog'),{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}})).violations.map(v=>v.id)"""
+                )
+                if violations:
+                    findings.append((theme, "cookie dialog", violations))
+                if os.getenv("SCREENSHOT_DIR"):
+                    (
+                        Path(os.environ["SCREENSHOT_DIR"]) / (theme + "-privacy.png")
+                    ).write_bytes(p.screenshot())
+                p.keyboard.press("Escape")
+                expect(dialog).not_to_be_visible()
+                # Compare the same view before and after a complete theme
+                # round trip. Fixed layout and paint checks detect regressions.
+                p.mouse.move(0, 0)
+                p.evaluate(
+                    "() => {window.scrollTo(0,0); return document.fonts.ready.then(()=>true)}"
+                )
+
+                def view():
+                    p.evaluate(
+                        "() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))"
+                    )
+                    return p.screenshot(animations="disabled", caret="hide")
+
+                def paint():
+                    return p.evaluate("""() => [getComputedStyle(document.documentElement).backgroundColor,
+                    getComputedStyle(document.querySelector('.card')).backgroundColor,
+                    getComputedStyle(document.querySelector('nav .selected')).backgroundColor]""")
+
+                baseline = paint()
+                shot = view()
+                for selected in ("light" if theme == "dark" else "dark", theme):
+                    p.evaluate(
+                        "(t)=>{localStorage.setItem('rumbo.theme',t);dispatchEvent(new Event('rumbo-theme'))}",
+                        selected,
+                    )
+                    assert (paint() == baseline) == (selected == theme)
+                restored = view()
+                if restored != shot:
+                    # Chromium can round anti-aliased edges by a few channel
+                    # values between paints. Compare decoded pixels, not PNG bytes.
+                    changed = p.evaluate(
+                        """async images=>{
+                      const frames=await Promise.all(images.map(async encoded=>{
+                        const bytes=Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
+                        const bitmap=await createImageBitmap(new Blob([bytes],{type:"image/png"}));
+                        const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext("2d");
+                        ctx.drawImage(bitmap,0,0);
+                        return ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
+                      }));
+                      let count=0;
+                      for(let i=0;i<frames[0].length;i+=4){
+                        for(let c=i;c<i+3;c++)if(Math.abs(frames[0][c]-frames[1][c])>4){count++;break}
+                      }
+                      return count;
+                    }""",
+                        [base64.b64encode(img).decode() for img in (shot, restored)],
+                    )
+                    assert changed < 50, f"Theme round trip changed {changed} pixels."
                 if theme == "dark":
                     dark = shot
                 else:
@@ -270,6 +373,21 @@ def check(playwright, password, base):
                     (Path(os.environ["SCREENSHOT_DIR"]) / (theme + ".png")).write_bytes(
                         shot
                     )
+    p.set_viewport_size({"width": 390, "height": 844})
+    for route in ("Today", "Settings", "Conversation", "Trainers", "Classes"):
+        click(route)
+        p.locator("main h1").first.wait_for()
+        issues = p.evaluate(
+            """async()=> (await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}})).violations.map(v=>v.id)"""
+        )
+        if issues:
+            findings.append(("mobile", route, issues))
+    click("Settings")
+    p.get_by_role("combobox", name="Interface").select_option("he")
+    expect(p.locator("html")).to_have_attribute("dir", "rtl")
+    expect(p.locator(".profile-link")).to_have_accessible_name("הגדרות")
+    p.get_by_role("combobox", name="ממשק").select_option("en")
+    expect(p.locator("html")).to_have_attribute("dir", "ltr")
     print("Axe findings", findings, flush=True)
     assert not findings
     p.goto(base + "/static/offline.html")
