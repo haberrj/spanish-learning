@@ -1,0 +1,29 @@
+# band|passage|question|answer|guided|key|production
+0|Mi nombre es {a}.|¿Cómo me llamo?|{a}|Me ___ {a}. (llamarse)|llamo|Give your name as {a}.
+0|Hola, {b}. Soy {a}.|¿Quién saluda?|{a}|___ días, {b}.|Buenos|Greet {b} in the morning.
+0|Aquí está {a}.|¿Quién está aquí?|{a}|Muchas ___. (thanks)|gracias|Thank {a}.
+0|Adiós, {a}.|¿De quién me despido?|{a}|Hasta ___. (tomorrow)|mañana|Say goodbye to {a} until tomorrow.
+1|La mamá de {a} es de {x}. Ahora vive en {y}.|¿De dónde es la mamá?|{x}|Yo ___ de {x}. (ser)|soy|Say where you and {a} come from.
+1|El autobús a {x} sale a las tres. El de {y} sale a las seis.|¿Adónde va el autobús de las tres?|{x}|El autobús ___ a las tres. (salir)|sale|Tell {a} the departure time of a bus.
+1|Hoy {a} trabaja en {y} y come en {x}.|¿Dónde come {a}?|{x}|Hoy ___ en {x}. (comer, yo)|como|Order a lunch in {x}.
+1|En {x} llueve. En {y} hace sol.|¿Dónde necesito un paraguas?|{x}|En {y} ___ sol.|hace|Describe the weather in {x}.
+2|El jueves fuimos a {x} y el viernes a {y}.|¿Qué ciudad visitamos primero?|{x}|El jueves ___ a {x}. (ir, nosotros)|fuimos|Describe your visit to {x} last Thursday.
+2|A {a} le gusta más {x} que {y} por la comida.|¿Qué ciudad prefiere {a}?|{x}|A {a} le ___ los mercados. (gustar)|gustan|Compare the food in {x} and {y}.
+2|Pasé por {y} para entregar el paquete en {x}.|¿Dónde entregué el paquete?|{x}|Pasé por {y} ___ entregar el paquete. (purpose)|para|Explain why you travelled to {x}.
+2|Aún no conocemos {y}. Ya hemos estado en {x} dos veces.|¿Qué ciudad conocemos?|{x}|Ya hemos ___ en {x}. (estar)|estado|Describe two places you have visited in {x}.
+3|Le envié a {b} las fotos de {x} antes de salir hacia {y}.|¿Qué ciudad aparece en las fotos?|{x}|Las fotos de {x} ya se ___ envié. (object pronoun)|las|Tell {b} about a photo of {x} you sent yesterday.
+3|Si no mejora el tiempo en {y}, iremos a {x}. El pronóstico sigue igual.|¿Qué destino parece más probable?|{x}|Si no mejora el tiempo, ___ a {x}. (ir, future, nosotros)|iremos|Offer {a} an alternative plan in case it rains.
+3|El viaje a {y} se agotó, así que compramos boletos para {x}.|¿Para qué destino conseguimos boletos?|{x}|Cuando llegamos, ya se habían ___ los boletos. (agotar)|agotado|Explain to {b} why you had to change a reservation.
+3|Aunque {y} queda más cerca, a {a} le aconsejaron estudiar en {x}.|¿Qué ciudad recomendaron?|{x}|Te aconsejo que ___ en {x}. (estudiar, tú)|estudies|Recommend a school in {x} and give two reasons.
+4|Se rumoreaba que el museo iría a {y}, pero el alcalde desmintió la noticia y confirmó {x}.|¿Qué ciudad es la sede confirmada?|{x}|El alcalde negó que la sede ___ {y}. (ser, imperfect subjunctive)|fuera/fuese|Report a rumour about {y} and clarify what has been confirmed.
+4|Se optó por {x} para que el público de {y} pudiera conocer otra región.|¿Dónde tendrá lugar el encuentro?|{x}|Se eligió {x} para que el público ___ viajar. (poder, imperfect subjunctive)|pudiera/pudiese|Explain the purpose of a cultural exchange between {x} and {y}.
+4|Apenas anunciaron la candidatura de {y}, {a} reiteró su apoyo a {x}.|¿Por qué ciudad aboga {a}?|{x}|Dudo que {a} ___ de opinión. (cambiar, present)|cambie|Explain a disagreement about {x} while acknowledging uncertainty.
+4|Siempre que se garantice el transporte, {x} sustituirá a {y} como sede.|¿Qué ciudad será elegida si se garantiza el transporte?|{x}|Aceptaremos {x} con tal de que se ___ el transporte. (garantizar)|garantice|Negotiate two conditions for holding a conference in {x}.
+5|Por mucho que se invoque la experiencia de {y}, la propuesta de {x} resulta más viable a medio plazo.|¿Qué candidatura considera más factible el autor?|{x}|Por mucho que se ___ la experiencia, no basta. (invocar, present)|invoque|Weigh the long-term merits of two proposals from {x} and {y}.
+5|El informe, lejos de descartar {x}, cuestiona que {y} cumpla los requisitos mínimos.|¿Qué candidatura se mantiene sin ese reparo?|{x}|Lejos de ___ {x}, el informe la respalda. (descartar)|descartar|Correct a misleading interpretation of the report on {x}.
+5|A juzgar por las reservas expresadas respecto de {y}, todo apunta a que se impondrá {x}.|¿Qué ciudad parte con ventaja?|{x}|De ___ esas reservas, ganará {x}. (persistir)|persistir|Forecast the outcome for {x} while distinguishing evidence and conjecture.
+5|La delegación habría respaldado a {y} de haber contado con garantías. Terminó votando por {x}.|¿A qué ciudad dio su voto?|{x}|De haber tenido garantías, ___ apoyado a {y}. (haber, conditional)|habría|Reconstruct the failed negotiations over {y} as a formal briefing.
+6|El pleno se deshizo en elogios hacia {y}. A la hora de firmar, sin embargo, el único nombre sobre el papel era {x}.|¿Qué ciudad recibió un compromiso tangible?|{x}|De poco ___ los elogios si faltan firmas. (servir, present)|sirven|Distinguish ceremonial praise for {y} from actual support for {x} in a sardonic editorial.
+6|Que {y} fuera la favorita era un secreto a voces. Que el jurado premiara a {x}, una lección de discreción.|¿Quién obtuvo el premio?|{x}|Que se ___ por {x} sorprendió a todos. (optar, imperfect subjunctive)|optara/optase|Explain the implicit criticism of the press in an account of the unexpected victory of {x}.
+6|No es que a {y} le falte encanto. Es que, puestos a elegir dónde echar raíces, {a} no concibe otra posibilidad que {x}.|¿Dónde se establecería {a}?|{x}|No es que a {y} le ___ encanto. (faltar, present)|falte|Defend settling in {x} without disparaging {y}, using tactful understatement.
+6|El cronista concede a {y} el mérito de haberlo intentado y reserva para {x} el de haberlo conseguido.|¿A qué ciudad atribuye el éxito?|{x}|Mal que le ___ a {y}, ganó {x}. (pesar, present)|pese|Compose a wry parallel construction contrasting the effort of {y} with the success of {x}.

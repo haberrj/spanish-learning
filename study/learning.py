@@ -7,8 +7,10 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from . import ai, watchdog
-from .content import BANK, SKILLS, exercise, vocabulary
+from .assessment import draw
+from .content import SKILLS, exercise, lessons, vocabulary
 from .models import Attempt, Mastery, Profile, Run, Task
+from .packs import PACKS, account, owned
 
 DEFAULTS = dict(
     dialect="es-MX",
@@ -30,7 +32,7 @@ DEFAULTS = dict(
 
 
 def prefs(p):
-    return {**DEFAULTS, **p.preferences}
+    return {**DEFAULTS, "dialect": PACKS[p.language]["dialects"][0][0], **p.preferences}
 
 
 def overall(scores):
@@ -40,7 +42,7 @@ def overall(scores):
     return round(min(sum(vals) / 4, min(vals) + 0.8), 1)
 
 
-def clamp(value, lo=1, hi=6):
+def clamp(value, lo=0, hi=6):
     return min(hi, max(lo, value))
 
 
@@ -73,13 +75,11 @@ def public(run):
 def choose(run, p):
     skill = run.sequence[run.cursor]
     lev = clamp(math.floor(run.estimates[skill]))
-    used = Attempt.objects.filter(run=run).values_list("item", flat=True)
-    return exercise(
+    return draw(
         p.user,
         skill,
         lev,
-        production=watchdog.enabled(Task.ASSESSMENT),
-        exclude=set(used),
+        account(p.user).settings.get("ai") and watchdog.enabled(Task.ASSESSMENT),
     )
 
 
@@ -101,20 +101,32 @@ def start(p, data):
         n = {"placement": 3, "quick": 1, "full": 5, "skill": 6, "challenge": 3}[mode]
         seq = ([skill] if mode == "skill" else list(SKILLS)) * n
         estimates = {
-            s: clamp(estimate(p, s) + (1 if mode == "challenge" else 0), 1, 6.9)
+            s: clamp(estimate(p, s) + (1 if mode == "challenge" else 0), 0.1, 6.9)
             for s in seq
         }
-        run = Run(user=p.user, mode=mode, sequence=seq, estimates=estimates)
+        run = Run(**owned(p.user), mode=mode, sequence=seq, estimates=estimates)
         run.current = choose(run, p)
     else:
         lev = difficulty(p, skill)
         topic = str(data.get("topic", ""))[:100]
-        custom = topic and not any(s["topic"] == topic for s in BANK)
+        custom = topic and not any(s["topic"] == topic for s in lessons(p.language))
         generate = data.get("generate") is True
-        if generate and (skill not in SKILLS or not watchdog.enabled(Task.EXERCISE)):
+        if generate and (
+            skill not in SKILLS
+            or not (
+                account(p.user).settings.get("ai") and watchdog.enabled(Task.EXERCISE)
+            )
+        ):
             raise ValidationError("AI exercise generation is unavailable.")
         if skill in SKILLS and (
-            generate or (custom and watchdog.enabled(Task.EXERCISE))
+            generate
+            or (
+                custom
+                and (
+                    account(p.user).settings.get("ai")
+                    and watchdog.enabled(Task.EXERCISE)
+                )
+            )
         ):
             q = ai.personalized(
                 p.user, skill, lev, topic or "Everyday conversation", prefs(p)
@@ -123,7 +135,7 @@ def start(p, data):
             rank = data.get("rank", 1017)
             if type(rank) != int or not 1 <= rank <= 1017:
                 raise ValidationError("Choose a rank from 1 to 1017")
-            q = vocabulary(data.get("direction", "en-es"), rank, topic)
+            q = vocabulary(data.get("direction", "en-es"), rank, topic, p.language)
         elif skill == "journal":
             q = dict(
                 item="journal",
@@ -143,9 +155,10 @@ def start(p, data):
                 lev,
                 topic,
                 production=data.get("open") is True
+                and account(p.user).settings.get("ai")
                 and watchdog.enabled(Task.CORRECTION),
             )
-        run = Run(user=p.user, mode=mode, sequence=[skill], current=q)
+        run = Run(**owned(p.user), mode=mode, sequence=[skill], current=q)
     run.save()
     return public(run)
 
@@ -160,7 +173,9 @@ def evaluate(user, q, answer, *, assessment):
     if q.get("open"):
         if (
             not assessment
-            and not watchdog.enabled(Task.CORRECTION)
+            and not (
+                account(user).settings.get("ai") and watchdog.enabled(Task.CORRECTION)
+            )
             and (q.get("journal") or q.get("generated"))
         ):
             return None, dict(
@@ -176,7 +191,7 @@ def evaluate(user, q, answer, *, assessment):
 def observe(user, skill, topic, score):
     now = timezone.now()
     m, _ = Mastery.objects.get_or_create(
-        user=user, skill=skill, topic=topic, defaults={"due": now}
+        **owned(user), skill=skill, topic=topic, defaults={"due": now}
     )
     m.count += 1
     m.strength = round(m.strength * 0.65 + score * 0.35, 3)
@@ -195,6 +210,15 @@ def update_test(run, p, q, score):
     if run.mode == "challenge" and not index:
         # Passing the harder probe earns the jump. Do not add a second band for that same answer.
         step = 0 if score >= 0.75 else 1
+    if Attempt.objects.filter(
+        **owned(p.user),
+        skill=skill,
+        item=q["item"],
+        created__gte=timezone.now() - timedelta(days=30),
+    ).exists():
+        step = 0
+        if not index:
+            run.estimates[skill] = estimate(p, skill)
     run.estimates[skill] = round(
         clamp(run.estimates[skill] + step * (score - 0.60) / 0.40, 0.1, 6.9), 2
     )
@@ -224,7 +248,7 @@ def submit(user, run, data):
         )
     score, fb = evaluate(user, q, answer, assessment=run.mode != "practice")
     with transaction.atomic():
-        p = Profile.objects.select_for_update().get(user=user)
+        p = Profile.objects.select_for_update().get(**owned(user))
         run = Run.objects.select_for_update().get(pk=run.pk, user=user)
         if run.finished or run.cancelled or data.get("position") != run.cursor:
             raise ValidationError("Already submitted.")
@@ -232,7 +256,8 @@ def submit(user, run, data):
         xp = {"vocabulary": 5, "writing": 20, "speaking": 20}.get(skill, 10)
         before = overall(p.scores)
         if score is not None and not assisted:
-            observe(user, skill, q["topic"], score)
+            if run.mode == "practice":
+                observe(user, skill, q["topic"], score)
             if (
                 fb.get("pattern")
                 and fb.get("correction")
@@ -248,7 +273,7 @@ def submit(user, run, data):
                 old = estimate(p, skill)
                 # Repeated easy items do not propel a learner through higher bands.
                 repeated = Attempt.objects.filter(
-                    user=user,
+                    **owned(user),
                     skill=skill,
                     item=q["item"],
                     created__date=timezone.localdate(),
@@ -268,7 +293,7 @@ def submit(user, run, data):
         p.xp += xp
         p.save()
         attempt = Attempt.objects.create(
-            user=user,
+            **owned(user),
             run=run,
             position=run.cursor - 1,
             skill=skill,

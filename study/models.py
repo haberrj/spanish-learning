@@ -3,10 +3,21 @@ import uuid
 from django.contrib.auth.models import User
 from django.db import models
 
+from .fields import PrivateText
+
 
 class Profile(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE)
-    preferences = models.JSONField(default=dict, blank=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tracks")
+    language = models.CharField(max_length=8, default="es")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "language"], name="track_per_language"
+            )
+        ]
+
+    preferences = PrivateText(default=dict, blank=True)
     daily_limit = models.PositiveIntegerField(default=80)
     scores = models.JSONField(default=dict, blank=True)
     xp = models.PositiveIntegerField(default=0)
@@ -17,6 +28,7 @@ class Profile(models.Model):
 
 class Owned(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8, default="es")
     created = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -26,7 +38,7 @@ class Owned(models.Model):
 class Note(Owned):
     # The tutor only receives confirmed memories with the profile switch enabled.
     kind = models.CharField(max_length=20)
-    text = models.CharField(max_length=600)
+    text = PrivateText(max_length=600)
     confirmed = models.BooleanField(default=True)
     source = models.CharField(max_length=30, default="manual")
     updated = models.DateTimeField(auto_now=True)
@@ -38,7 +50,7 @@ class Run(Owned):
     sequence = models.JSONField()
     cursor = models.PositiveSmallIntegerField(default=0)
     estimates = models.JSONField(default=dict)
-    current = models.JSONField(default=dict)
+    current = PrivateText(default=dict)
     finished = models.BooleanField(default=False)
     cancelled = models.BooleanField(default=False)
     result = models.JSONField(default=dict)
@@ -51,9 +63,9 @@ class Attempt(Owned):
     topic = models.CharField(max_length=100)
     item = models.CharField(max_length=80)
     level = models.PositiveSmallIntegerField()
-    prompt = models.TextField()
-    answer = models.TextField()
-    feedback = models.JSONField(default=dict)
+    prompt = PrivateText()
+    answer = PrivateText()
+    feedback = PrivateText(default=dict)
     score = models.FloatField(null=True)
     assisted = models.BooleanField(default=False)
     xp = models.PositiveSmallIntegerField()
@@ -69,6 +81,7 @@ class Attempt(Owned):
 
 class Mastery(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8, default="es")
     skill = models.CharField(max_length=20)
     topic = models.CharField(max_length=100)
     count = models.PositiveIntegerField(default=0)
@@ -79,20 +92,26 @@ class Mastery(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "skill", "topic"], name="one_mastery"
+                fields=["user", "language", "skill", "topic"],
+                name="mastery_per_language",
             )
         ]
 
 
 class Conversation(Owned):
+    temporary = models.BooleanField(default=False)
     mode = models.CharField(max_length=40)
     topic = models.CharField(max_length=250)
-    turns = models.JSONField(default=list)
-    context = models.JSONField(default=dict)
+    turns = PrivateText(default=list)
+    context = PrivateText(default=dict)
     updated = models.DateTimeField(auto_now=True)
 
 
 class Usage(Owned):
+    reserved_usd = models.DecimalField(max_digits=18, decimal_places=9, default=0)
+    audio_seconds = models.FloatField(null=True)
+    characters = models.PositiveIntegerField(default=0)
+    quality = models.PositiveSmallIntegerField(null=True)
     model = models.CharField(max_length=120)
     purpose = models.CharField(max_length=32)
     tokens = models.PositiveIntegerField(default=0)
@@ -135,6 +154,13 @@ class Protocol(models.TextChoices):
 
 
 class AIModel(models.Model):
+    audio_rate = models.DecimalField(
+        "USD per minute of input or 1,000 output characters",
+        max_digits=12,
+        decimal_places=6,
+        null=True,
+        blank=True,
+    )
     provider = models.SlugField(max_length=40)
     model = models.CharField(
         max_length=120, help_text="Exact model identifier accepted by this provider."
@@ -181,6 +207,8 @@ class AIModel(models.Model):
 
         from .providers import providers
 
+        if self.audio_rate is not None and self.audio_rate < 0:
+            raise ValidationError("Rates must be nonnegative.")
         if self.provider not in providers():
             raise ValidationError(
                 {"provider": "Enable this provider on the server first."}
@@ -253,3 +281,252 @@ class TaskRoute(models.Model):
             raise ValidationError("Choose a protocol that matches this task.")
         if len({(m.provider, m.model) for m in chosen}) != len(chosen):
             raise ValidationError("Choose a different model for each role.")
+
+
+class Account(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8, default="es")
+    settings = models.JSONField(default=dict, blank=True)
+    mfa = PrivateText(blank=True, default="")
+    last_step = models.BigIntegerField(default=-1)
+    verified = models.BooleanField(default=False)
+    daily_usd = models.DecimalField(
+        max_digits=9, decimal_places=4, null=True, blank=True
+    )
+    customer = models.CharField(max_length=128, blank=True)
+    seller = models.CharField(max_length=128, blank=True)
+    payouts = models.BooleanField(default=False)
+    teacher_verified = models.BooleanField(default=False)
+    biography = models.TextField(blank=True, max_length=600)
+
+    def __str__(self):
+        return self.user.username
+
+    class Meta:
+        permissions = [
+            ("teach", "Manage own classes and courses"),
+            ("analytics", "View aggregate operations reports"),
+            ("moderate", "Moderate listings and reviews"),
+            ("support", "Handle private support requests"),
+        ]
+
+
+class Entity(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        abstract = True
+
+
+class Audit(Entity):
+    actor = models.UUIDField(null=True)
+    action = models.CharField(max_length=64)
+    target = models.CharField(max_length=128, blank=True)
+
+
+class Card(Entity):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8)
+    deck = models.CharField(max_length=80)
+    front = PrivateText()
+    back = PrivateText()
+    fingerprint = models.CharField(max_length=64)
+    due = models.DateTimeField()
+    interval = models.PositiveIntegerField(default=0)
+    version = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "language", "fingerprint"], name="deck_unique"
+            )
+        ]
+
+
+class SyncEvent(Entity):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE)
+    token = models.UUIDField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["account", "token"], name="sync_once")
+        ]
+
+
+class Generated(Entity):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8)
+    fingerprint = models.CharField(max_length=64)
+    question = PrivateText()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "language", "fingerprint"], name="personal_cache"
+            )
+        ]
+
+
+class School(Entity):
+    owner = models.ForeignKey(Account, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    seats = models.PositiveIntegerField()
+
+
+class Classroom(Entity):
+    school = models.ForeignKey(School, on_delete=models.CASCADE)
+    teacher = models.ForeignKey(Account, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8)
+    title = models.CharField(max_length=100)
+
+
+class Membership(Entity):
+    room = models.ForeignKey(Classroom, on_delete=models.CASCADE)
+    student = models.ForeignKey(Account, on_delete=models.CASCADE)
+    status = models.CharField(max_length=12, default="invited")
+    changed = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["student", "room"], name="one_seat")
+        ]
+
+
+class Course(Entity):
+    teacher = models.ForeignKey(Account, on_delete=models.CASCADE)
+    language = models.CharField(max_length=8)
+    price = models.PositiveIntegerField(default=0)
+    currency = models.CharField(max_length=3, blank=True)
+    status = models.CharField(max_length=16, default="private")
+    published = models.ForeignKey(
+        "Revision", null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+
+class Revision(Entity):
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="versions"
+    )
+    version = models.PositiveIntegerField()
+    title = models.CharField(max_length=120)
+    band = models.PositiveSmallIntegerField()
+    objective = models.CharField(max_length=240)
+    units = PrivateText()
+    rights = models.CharField(max_length=240)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["course", "version"], name="version_once")
+        ]
+
+
+class Assignment(Entity):
+    completed = models.JSONField(default=list)
+    awarded = models.DateTimeField(null=True)
+    member = models.ForeignKey(Membership, on_delete=models.CASCADE)
+    revision = models.ForeignKey(Revision, on_delete=models.CASCADE)
+    feedback = PrivateText(default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["member", "revision"], name="assigned_once")
+        ]
+
+
+class Enrollment(Entity):
+    student = models.ForeignKey(Account, on_delete=models.CASCADE)
+    revision = models.ForeignKey(Revision, on_delete=models.CASCADE)
+    completed = models.JSONField(default=list)
+    awarded = models.DateTimeField(null=True)
+    revoked = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student", "revision"], name="one_enrollment"
+            )
+        ]
+
+
+class Review(Entity):
+    enrollment = models.OneToOneField(Enrollment, on_delete=models.CASCADE)
+    stars = models.PositiveSmallIntegerField()
+    text = PrivateText()
+    status = models.CharField(max_length=16, default="pending")
+
+
+class Case(Entity):
+    author = models.ForeignKey(Account, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=24)
+    target = models.UUIDField(null=True)
+    text = PrivateText()
+    reply = PrivateText(default="")
+    closed = models.BooleanField(default=False)
+    voters = models.ManyToManyField(Account, related_name="votes")
+
+
+class Announcement(Entity):
+    title = models.CharField(max_length=120)
+    message = models.TextField()
+    published = models.BooleanField(default=False)
+
+
+class Slot(Entity):
+    room = models.ForeignKey(Classroom, on_delete=models.CASCADE)
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    member = models.ForeignKey(Membership, on_delete=models.SET_NULL, null=True)
+    premium = models.BooleanField(default=False)
+    cancelled = models.BooleanField(default=False)
+    room_key = models.UUIDField(default=uuid.uuid4)
+
+
+class Order(Entity):
+    buyer = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True)
+    revision = models.ForeignKey(Revision, on_delete=models.PROTECT, null=True)
+    currency = models.CharField(max_length=3, blank=True)
+    amount = models.PositiveIntegerField(null=True)
+    commission = models.PositiveIntegerField(null=True)
+    status = models.CharField(max_length=20, default="pending")
+    external = models.CharField(max_length=128, blank=True)
+    intent = models.CharField(max_length=128, blank=True)
+    subscription = models.CharField(max_length=128, blank=True)
+    event_time = models.BigIntegerField(default=0)
+    ends = models.DateTimeField(null=True)
+    referral = models.UUIDField(null=True)
+
+
+class Receipt(models.Model):
+    id = models.CharField(primary_key=True, max_length=128)
+    created = models.DateTimeField(auto_now_add=True)
+
+
+class Job(Entity):
+    key = models.CharField(max_length=200, unique=True)
+    kind = models.CharField(max_length=24)
+    payload = PrivateText(default=dict)
+    due = models.DateTimeField(db_index=True)
+    tries = models.PositiveIntegerField(default=0)
+    state = models.CharField(max_length=16, default="waiting")
+    error = models.CharField(max_length=80, blank=True)
+
+
+class Metric(models.Model):
+    day = models.DateField()
+    route = models.CharField(max_length=100)
+    calls = models.PositiveBigIntegerField(default=0)
+    failed = models.PositiveBigIntegerField(default=0)
+    elapsed_ms = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["day", "route"], name="one_metric")
+        ]
+
+
+class Rate(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    created = models.DateTimeField(auto_now_add=True)
+    count = models.PositiveIntegerField(default=0)

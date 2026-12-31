@@ -10,6 +10,7 @@ from . import ai, watchdog
 from .content import BANDS
 from .learning import clamp, difficulty, observe, prefs
 from .models import Attempt, Conversation, Mastery, Note, Profile, Story, Task
+from .packs import account, owned
 
 TOPICS = {
     "Travel": "Imagina que llegas a Lima con un día libre. El hotel te ofrece una bici o un boleto de tren. ¿Qué eliges?",
@@ -79,7 +80,7 @@ def new_chat(p, data):
             s.strip()[:120] for s in cfg["interests"].split(",") if s.strip()
         ]
         recent = list(
-            Conversation.objects.filter(user=p.user, context__temporary=False)
+            Conversation.objects.filter(**owned(p.user), temporary=False)
             .order_by("-created")
             .values_list("topic", flat=True)[:4]
         )
@@ -94,25 +95,35 @@ def new_chat(p, data):
         )
     if mode == "Targeted":
         context["focus"] = (
-            Mastery.objects.filter(user=p.user)
+            Mastery.objects.filter(**owned(p.user))
             .order_by("strength")
             .values_list("topic", flat=True)
             .first()
             or "Past events"
         )
-    chat = Conversation(user=p.user, topic=topic, mode=mode, context=context)
+    chat = Conversation(
+        **owned(p.user),
+        temporary=context["temporary"],
+        topic=topic,
+        mode=mode,
+        context=context,
+    )
     return respond(p, chat, "")
 
 
-def respond(p, chat, message, voice=False):
+def respond(p, chat, message, voice=False, streamed=None):
     cfg = prefs(p)
     if len(chat.turns) > 120:
         raise ValidationError("Start a fresh conversation to continue.")
     action = change(message)
     plans = watchdog.routes()
+    if not account(p.user).settings.get("ai"):
+        plans = {k: watchdog.Plan(k, None) for k in plans}
     original_len = len(chat.turns)
     result = {}
-    if action:
+    if streamed:
+        reply = streamed
+    elif action:
         reply = {
             "easier": "Claro. Vamos a usar frases más cortas.",
             "harder": "De acuerdo. Subamos un poco el nivel.",
@@ -147,7 +158,19 @@ def respond(p, chat, message, voice=False):
             "Ahora resume tu idea en una frase.",
         ]
         reply = prompts[(len(chat.turns) // 2) % len(prompts)]
-    if message and not action:
+    if p.language == "he" and not result and not streamed:
+        reply = (
+            "בסדר, נמשיך."
+            if action
+            else (
+                "שלום! על מה נדבר היום?"
+                if not message
+                else ["מה קרה אחר כך?", "למה?", "מה נעשה מחר?"][
+                    len(chat.turns) // 2 % 3
+                ]
+            )
+        )
+    if message and not action and not streamed:
         ai.enrich(
             p.user,
             message,
@@ -202,7 +225,7 @@ def respond(p, chat, message, voice=False):
                 if pattern and cfg["corrections"] != "Off":
                     observe(p.user, skill, pattern, 0.35)
                 Attempt.objects.create(
-                    user=p.user,
+                    **owned(p.user),
                     skill=skill,
                     topic=pattern or "Conversation",
                     item="conversation",
@@ -219,11 +242,16 @@ def respond(p, chat, message, voice=False):
                 p.xp += 5
                 p.save()
             if cfg["memory"] and message and result.get("memory"):
-                Note.objects.get_or_create(
-                    user=p.user,
-                    kind="memory",
-                    text=result["memory"],
-                    defaults=dict(source="tutor", confirmed=False),
-                )
+                if not any(
+                    n.text == result["memory"]
+                    for n in Note.objects.filter(**owned(p.user), kind="memory")
+                ):
+                    Note.objects.create(
+                        **owned(p.user),
+                        kind="memory",
+                        text=result["memory"],
+                        source="tutor",
+                        confirmed=False,
+                    )
         chat.save()
     return chat

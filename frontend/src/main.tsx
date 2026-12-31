@@ -41,6 +41,12 @@ import { Practice, Tests, Exercise } from "./practice";
 import { Tutor } from "./tutor";
 import { Progress, Library, SettingsView } from "./profile";
 import "./styles.css";
+import { Access } from "./account";
+import { translate as t } from "./shared";
+import { Trainers, Daily } from "./training";
+import { Classes } from "./classes";
+import { Help, Operations } from "./support";
+import { GraduationCap, Layers, LifeBuoy } from "lucide-react";
 const routes: Record<string, [string, typeof House]> = {
   today: ["Today", House],
   practice: ["Practice", Compass],
@@ -49,6 +55,10 @@ const routes: Record<string, [string, typeof House]> = {
   tests: ["Level tests", ClipboardCheck],
   progress: ["Progress", ChartNoAxesCombined],
   library: ["My library", NotebookPen],
+  trainers: ["Trainers", Layers],
+  classes: ["Classes", GraduationCap],
+  help: ["Help", LifeBuoy],
+  operations: ["Operations", Shield],
   settings: ["Settings", Settings],
 };
 function Brand() {
@@ -57,59 +67,6 @@ function Brand() {
       <Sunrise strokeWidth={2.2} size={38} />
       Rumbo
     </div>
-  );
-}
-function Login({
-  signIn,
-  error,
-  busy,
-}: {
-  signIn: (data: RecordData) => void;
-  error: string;
-  busy: boolean;
-}) {
-  return (
-    <main className="login">
-      <div className="poster">
-        <Brand />
-        <h1>
-          Un día
-          <br />a la vez.
-        </h1>
-        <p>One day at a time.</p>
-      </div>
-      <div className="access">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            signIn(Object.fromEntries(new FormData(e.currentTarget)));
-          }}
-        >
-          <div className="eyebrow">Spanish studio</div>
-          <h1>¡Bienvenido!</h1>
-          <p>Sign in to your learning space.</p>
-          <label>
-            Username
-            <input name="username" required autoComplete="username" />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              required
-              autoComplete="current-password"
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <button disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-            <ArrowRight size={18} />
-          </button>
-          <small>Need an account? Ask your studio admin for access.</small>
-        </form>
-      </div>
-    </main>
   );
 }
 function Dashboard() {
@@ -125,9 +82,6 @@ function Dashboard() {
   const rated = skills.filter((k) => s.scores[k] != null);
   const goal = s.prefs.daily;
   const newest = s.history[0];
-  const plan = [...skills].sort(
-    (a, b) => (s.scores[a] ?? 0) - (s.scores[b] ?? 0),
-  );
   return (
     <>
       <Title
@@ -136,7 +90,7 @@ function Dashboard() {
           day: "numeric",
           month: "long",
         })}
-        title={"¡Hola, " + s.name + "!"}
+        title={s.pack.greeting + ", " + s.name + "!"}
       >
         <span className="xp">
           <Zap size={17} fill="currentColor" />
@@ -162,7 +116,7 @@ function Dashboard() {
                   ? next.topic
                   : !s.count
                     ? "Find your starting point"
-                    : "Let’s talk Spanish"}
+                    : "Let’s talk " + s.pack.name}
             </h2>
             <p>
               {s.resume
@@ -196,7 +150,7 @@ function Dashboard() {
           </section>
           <div>
             <div className="row spread">
-              <h2>Practice by skill</h2>
+              <h2>{t("Practice by skill")}</h2>
               <button className="link" onClick={() => go("practice")}>
                 View all <ChevronRight size={15} />
               </button>
@@ -219,7 +173,7 @@ function Dashboard() {
                         {
                           [
                             "Read a short passage",
-                            "Tune in to Spanish",
+                            "Tune in to " + s.pack.name,
                             "Put it in words",
                             "Practice aloud",
                           ][i]
@@ -232,51 +186,7 @@ function Dashboard() {
               })}
             </div>
           </div>
-          <div className="card">
-            <div className="row spread">
-              <h3>Today's plan</h3>
-              <small>Goal · {bands[s.prefs.target]}</small>
-            </div>
-            <p>Start with your least practiced or lowest rated skills.</p>
-            {plan.map((k) => {
-              const review = s.mastery.find((m) => m.skill === k && m.ready);
-              const done = s.practiced.includes(k);
-              return (
-                <div key={k} className="line">
-                  <div>
-                    <strong>{cap(k)}</strong>
-                    <small>
-                      {review
-                        ? "Review " + review.topic
-                        : s.scores[k] == null
-                          ? "Establish your baseline"
-                          : label(s.scores[k])}
-                    </small>
-                  </div>
-                  {done ? (
-                    <span className="row">
-                      <Check size={16} />
-                      Done
-                    </span>
-                  ) : (
-                    <button
-                      className="light"
-                      onClick={() =>
-                        start({
-                          skill: k,
-                          topic: review?.topic || "",
-                          open: s.capabilities.correction && !review,
-                        })
-                      }
-                    >
-                      {review ? "Review" : "Practice"}
-                      <ChevronRight size={14} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <Daily />
           <div className="card">
             <div className="row spread">
               <h3>{newest ? "Last activity" : "Your first conversation"}</h3>
@@ -299,7 +209,7 @@ function Dashboard() {
         <div className="stack side">
           <section className="card">
             <div className="row spread">
-              <h3>Daily goal</h3>
+              <h3>{t("Daily goal")}</h3>
               <button
                 className="link"
                 aria-label="Change goal"
@@ -358,7 +268,7 @@ function Dashboard() {
             </div>
           </section>
           <section className="card">
-            <h3>Spanish level</h3>
+            <h3>{s.pack.name} level</h3>
             <div className="level">
               {s.level === null ? "Getting started" : label(s.level)}
             </div>
@@ -459,23 +369,36 @@ function App() {
   if (!s) return <main className="access">{error || "Opening Rumbo…"}</main>;
   if (!s.name)
     return (
-      <Login error={error} busy={busy} signIn={(data) => send("login", data)} />
+      <Access
+        registration={s.registration}
+        error={error}
+        busy={busy}
+        signIn={(data) => send("login", data)}
+      />
     );
   return (
     <Studio.Provider value={{ s, go, start, resume, send, busy }}>
       <aside>
         <Brand />
         <nav>
-          {Object.entries(routes).map(([k, [name, Icon]]) => (
-            <button
-              key={k}
-              className={page === k ? "selected" : ""}
-              onClick={() => go(k)}
-            >
-              <Icon size={20} />
-              {name}
-            </button>
-          ))}
+          {Object.entries(routes)
+            .filter(
+              ([k]) =>
+                k !== "operations" ||
+                s.account.analytics ||
+                s.account.moderator,
+            )
+            .map(([k, [name, Icon]]) => (
+              <button
+                key={k}
+                aria-current={page === k ? "page" : undefined}
+                className={page === k ? "selected" : ""}
+                onClick={() => go(k)}
+              >
+                <Icon size={20} />
+                {t(name)}
+              </button>
+            ))}
         </nav>
         <div className="account">
           {s.admin && (
@@ -489,7 +412,7 @@ function App() {
             <strong>{s.name}</strong>
             <button
               className="link"
-              aria-label="Sign out"
+              aria-label={t("Sign out")}
               onClick={() => send("logout", {}, () => navigate("today"))}
             >
               <LogOut size={18} />
@@ -497,8 +420,11 @@ function App() {
           </div>
         </div>
       </aside>
-      <main className="workspace">
+      <main className="workspace" key={s.account.id + s.language}>
         <div className="canvas">
+          {s.services.sponsor && (
+            <p className="notice">Sponsor · {s.services.sponsor}</p>
+          )}
           {error && (
             <div className="warning" role="alert">
               {error}
@@ -531,6 +457,14 @@ function App() {
             <Progress />
           ) : page === "library" ? (
             <Library />
+          ) : page === "trainers" ? (
+            <Trainers />
+          ) : page === "classes" ? (
+            <Classes />
+          ) : page === "help" ? (
+            <Help />
+          ) : page === "operations" ? (
+            <Operations />
           ) : (
             <SettingsView />
           )}

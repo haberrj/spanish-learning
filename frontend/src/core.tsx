@@ -1,3 +1,4 @@
+import { recording } from "./audio";
 import { createContext, useContext, useState, useRef, useEffect } from "react";
 import {
   BookOpen,
@@ -46,6 +47,13 @@ export interface Activity {
   xp: number;
 }
 export interface State {
+  language: string;
+  languages: Record<string, string>;
+  pack: RecordData;
+  account: RecordData;
+  registration: boolean;
+  recentCalls: RecordData[];
+  services: RecordData;
   name: string;
   admin: boolean;
   ai: boolean;
@@ -210,7 +218,7 @@ export async function playSpeech(text: string, s: State, speed: number) {
   const voices = speechSynthesis.getVoices();
   const voice =
     voices.find((v) => v.lang === u.lang) ||
-    voices.find((v) => v.lang.startsWith("es"));
+    voices.find((v) => v.lang.startsWith(s.language));
   if (voice) u.voice = voice;
   return new Promise<void>((resolve, reject) => {
     u.onend = () => resolve();
@@ -219,7 +227,7 @@ export async function playSpeech(text: string, s: State, speed: number) {
         ? resolve()
         : reject(
             Error(
-              "Install a Spanish system voice or configure speech synthesis.",
+              "Install a matching system voice or configure speech synthesis.",
             ),
           );
     speechSynthesis.speak(u);
@@ -260,7 +268,13 @@ export function Audio({
     </>
   );
 }
-export function RecordVoice({ onText }: { onText: (text: string) => void }) {
+export function RecordVoice({
+  onText,
+  reference,
+}: {
+  onText: (text: string) => void;
+  reference?: string;
+}) {
   const { s } = useStudio();
   const [live, set] = useState(false),
     [wait, waiting] = useState(false),
@@ -282,13 +296,15 @@ export function RecordVoice({ onText }: { onText: (text: string) => void }) {
   async function record() {
     setError("");
     try {
+      if (!s.account.options.audio)
+        throw Error("Enable audio in Settings before speaking.");
       if (live) {
         handle.current.stop();
         set(false);
         return;
       }
       stopPlayback();
-      if (s.transcribe) {
+      if (s.transcribe || reference) {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
         });
@@ -302,13 +318,33 @@ export function RecordVoice({ onText }: { onText: (text: string) => void }) {
           set(false);
           const fd = new FormData();
           const mime = r.mimeType.split(";")[0];
-          fd.append(
-            "file",
-            new Blob(chunks, { type: mime }),
-            "voice." + mime.split("/")[1],
-          );
           try {
-            onText((await api("transcribe", fd)).text);
+            fd.append(
+              "file",
+              await recording(new Blob(chunks, { type: mime })),
+              "speech.wav",
+            );
+            if (reference) {
+              fd.append("reference", reference);
+              const r = await api("v1/pronunciation", fd);
+              onText(
+                "Estimated fluency " +
+                  r.fluency +
+                  "/100. " +
+                  (r.prosody == null
+                    ? "Stress, rhythm and intonation unavailable for this recording."
+                    : "Combined stress, rhythm and intonation " +
+                      r.prosody +
+                      "/100.") +
+                  " " +
+                  r.practice
+                    .map(
+                      (p: RecordData) =>
+                        "Try " + p.sound + " in " + p.word + " again.",
+                    )
+                    .join(" "),
+              );
+            } else onText((await api("transcribe", fd)).text);
           } catch (e) {
             setError((e as Error).message);
           } finally {

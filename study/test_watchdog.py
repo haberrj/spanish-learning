@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 
 from .models import AIModel, Attempt, Note, Profile, TaskRoute, Usage
 from .providers import providers
+from .voice import sample_wav
 
 
 def response(payload, status=200):
@@ -68,6 +69,9 @@ class RoutingTests(TestCase):
         cache.clear()
         self.user = User.objects.create_user("test-learner")
         self.profile = Profile.objects.create(user=self.user)
+        from .models import Account
+
+        Account.objects.create(user=self.user, settings={"ai": True, "audio": True})
         self.client = APIClient()
         self.client.force_login(self.user)
         self.chat = AIModel.objects.create(
@@ -290,7 +294,7 @@ class RoutingTests(TestCase):
             ),
         ]
         f = SimpleUploadedFile(
-            "personal-name.webm", b"fixture", content_type="audio/webm"
+            "personal-name.webm", sample_wav(), content_type="audio/wav"
         )
         self.assertEqual(
             self.client.post("/api/transcribe", {"file": f}).json()["text"], "hola"

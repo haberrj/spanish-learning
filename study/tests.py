@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from . import learning
 from .content import BANK, WORDS, vocabulary
 from .models import Attempt, Conversation, Mastery, Note, Profile, Run, Story, Usage
+from .voice import sample_wav
 
 
 @override_settings(
@@ -27,6 +28,9 @@ class StudyTests(TestCase):
         self.ana = User.objects.create_user("ana", password="testpassword")
         self.p = Profile.objects.create(user=self.ana)
         self.other = User.objects.create_user("other")
+        from .models import Account
+
+        Account.objects.create(user=self.ana, settings={"ai": True, "audio": True})
         self.client = APIClient()
         self.client.force_login(self.ana)
 
@@ -238,7 +242,9 @@ class StudyTests(TestCase):
             request=httpx.Request("POST", "https://example.org"),
             json={"text": "Buenos días."},
         )
-        upload = SimpleUploadedFile("audio.webm", b"fixture", content_type="audio/webm")
+        upload = SimpleUploadedFile(
+            "audio.webm", sample_wav(), content_type="audio/wav"
+        )
         res = self.client.post("/api/transcribe", {"file": upload})
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["text"], "Buenos días.")

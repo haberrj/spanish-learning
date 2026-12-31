@@ -17,10 +17,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from . import ai, tutor, watchdog
+from . import ai, api, budget, tutor, watchdog
 from . import learning as learn
-from .content import BANK, SKILLS
+from .content import SKILLS, curriculum
 from .models import Attempt, Conversation, Mastery, Note, Profile, Run, Usage
+from .packs import PACKS, account, owned, track
+from .platform import enabled
 
 
 @never_cache
@@ -37,13 +39,24 @@ def signin(request):
         isinstance(request.data.get(k), str) for k in ("username", "password")
     ):
         raise ValidationError("Provide username and password.")
+    if (
+        not request.data["username"]
+        or not request.data["password"]
+        or len(request.data["username"]) > 150
+        or len(request.data["password"]) > 1024
+    ):
+        raise ValidationError("Enter valid credentials.")
     user = authenticate(
         request,
         username=request.data.get("username"),
         password=request.data.get("password"),
+        otp=request.data.get("otp", ""),
     )
     if not user:
-        return Response({"detail": "Check your username and password."}, status=400)
+        return Response(
+            {"detail": "Check your username, password and authentication code."},
+            status=400,
+        )
     login(request, user)
     return Response({"ok": True})
 
@@ -60,7 +73,7 @@ def chat_data(chat):
 
 def activity(user):
     return (
-        Attempt.objects.filter(user=user)
+        Attempt.objects.filter(**owned(user))
         .order_by("-created")
         .values(
             "id",
@@ -83,7 +96,7 @@ def activity(user):
 
 def notes(user):
     return (
-        Note.objects.filter(user=user)
+        Note.objects.filter(**owned(user))
         .order_by("-updated")
         .values("id", "kind", "text", "confirmed", "source", "updated")
     )
@@ -95,43 +108,60 @@ def notes(user):
 def state(request):
     user = request.user
     if not user.is_authenticated:
-        return Response({"name": None})
-    p, _ = Profile.objects.get_or_create(user=user)
+        return Response({"name": None, "registration": enabled("registration")})
+    p = track(user)
     Conversation.objects.filter(
-        user=user,
-        context__temporary=True,
+        **owned(user),
+        temporary=True,
         updated__lt=timezone.now() - timedelta(days=1),
     ).delete()
     today = timezone.localdate()
     attempts = activity(user)
     series = (
-        Attempt.objects.filter(user=user)
+        Attempt.objects.filter(**owned(user))
         .annotate(day=TruncDate("created"))
         .values("day")
         .annotate(xp=Sum("xp"))
         .order_by("day")
     )
     due = list(
-        Mastery.objects.filter(user=user)
+        Mastery.objects.filter(**owned(user))
         .order_by("strength", "due")
         .values("topic", "skill", "count", "due", "strength", "streak")
     )
     for d in due:
         d["ready"] = d["due"] <= timezone.now()
     resume = (
-        Run.objects.filter(user=user, finished=False, cancelled=False)
+        Run.objects.filter(**owned(user), finished=False, cancelled=False)
         .exclude(mode="practice")
         .order_by("-created")
         .first()
     )
-    recent = Conversation.objects.filter(user=user, context__temporary=False).order_by(
+    recent = Conversation.objects.filter(**owned(user), temporary=False).order_by(
         "-updated"
     )
     cfg = learn.prefs(p)
     plans = watchdog.routes()
-    capabilities = {task: plan.primary is not None for task, plan in plans.items()}
+    a = account(user)
+    capabilities = {
+        task: bool(
+            plan.primary
+            and a.settings.get("ai")
+            and (task not in ("speech", "transcription") or a.settings.get("audio"))
+        )
+        for task, plan in plans.items()
+    }
     return Response(
         dict(
+            language=p.language,
+            pack=PACKS[p.language],
+            languages={k: v["native"] for k, v in PACKS.items()},
+            services=api.options(a),
+            recentCalls=list(
+                Usage.objects.filter(**owned(user), success=True)
+                .order_by("-created")
+                .values("id", "purpose", "created", "quality")[:5]
+            ),
             name=user.first_name or user.username,
             admin=user.is_staff,
             prefs=cfg,
@@ -141,13 +171,13 @@ def state(request):
             samples={
                 r["skill"]: r["count"]
                 for r in Attempt.objects.filter(
-                    user=user, assisted=False, score__isnull=False, skill__in=SKILLS
+                    **owned(user), assisted=False, score__isnull=False, skill__in=SKILLS
                 )
                 .values("skill")
                 .annotate(count=Count("id"))
             },
             practiced=list(
-                Attempt.objects.filter(user=user, created__date=today)
+                Attempt.objects.filter(**owned(user), created__date=today)
                 .values_list("skill", flat=True)
                 .distinct()
             ),
@@ -161,19 +191,30 @@ def state(request):
             notes=list(notes(user)),
             resume=learn.public(resume) if resume else None,
             tests=list(
-                Run.objects.filter(user=user, finished=True)
+                Run.objects.filter(**owned(user), finished=True)
                 .exclude(mode="practice")
                 .order_by("-created")
                 .values("mode", "created", "result")[:30]
             ),
             chats=list(recent.values("id", "mode", "topic", "updated")[:20]),
-            topics=[
-                {k: s[k] for k in ("topic", "level", "tip", "passage")} for s in BANK
-            ],
+            topics=list(curriculum(p)),
             ai=capabilities["conversation"],
             transcribe=capabilities["transcription"],
             usage=Usage.objects.filter(user=user, created__date=today).count(),
-            limit=p.daily_limit,
+            limit=budget.allowance(a),
+            account=dict(
+                id=str(a.id),
+                options=a.settings,
+                mfa=bool(a.mfa),
+                verified=a.verified,
+                teacher=user.has_perm("study.teach"),
+                analytics=user.has_perm("study.analytics"),
+                moderator=user.has_perm("study.moderate"),
+                support=user.has_perm("study.support"),
+                spend=budget.spent(a),
+                budget=budget.ceiling(a),
+                premium=budget.premium(a),
+            ),
             news=list(tutor.stories().values("id", "title", "published", "url")[:20]),
             modes=tutor.MODES,
         )
@@ -185,12 +226,12 @@ def preferences(p, data):
         raise ValidationError("Invalid preferences")
     cfg = learn.prefs(p)
     allowed = {
-        "dialect": ["es-MX", "es-PR", "es-CO", "es-AR", "es-ES", "es-CL", "es-PE"],
+        "dialect": [row[0] for row in PACKS[p.language]["dialects"]],
         "corrections": ["End", "Immediate", "Off"],
         "mode": ["Manual", "Adaptive"],
-        "starting": range(1, 7),
-        "fixed": range(1, 7),
-        "target": range(1, 7),
+        "starting": range(0, 7),
+        "fixed": range(0, 7),
+        "target": range(0, 7),
         "daily": range(10, 501),
     }
     for key, value in data.items():
@@ -222,12 +263,12 @@ def preferences(p, data):
 
 def note_action(user, data):
     if data.get("id"):
-        note = get_object_or_404(Note, user=user, id=data["id"])
+        note = get_object_or_404(Note, **owned(user), id=data["id"])
         if data.get("delete"):
             note.delete()
             return
     else:
-        note = Note(user=user, kind=data.get("kind", "saved"))
+        note = Note(**owned(user), kind=data.get("kind", "saved"))
     text = data.get("text", "")
     if (
         note.kind not in ("saved", "memory", "class")
@@ -245,14 +286,13 @@ def export(request):
     user = request.user
     return Response(
         dict(
-            preferences=learn.prefs(Profile.objects.get_or_create(user=user)[0]),
+            **api.portfolio(user),
+            preferences=learn.prefs(track(user)),
             notes=list(notes(user)),
             history=list(activity(user)),
             chats=[
                 chat_data(c)
-                for c in Conversation.objects.filter(
-                    user=user, context__temporary=False
-                )
+                for c in Conversation.objects.filter(**owned(user), temporary=False)
             ],
         ),
         headers={"Content-Disposition": 'attachment; filename="rumbo-export.json"'},
@@ -262,7 +302,7 @@ def export(request):
 @api_view(["POST"])
 def action(request, op):
     user = request.user
-    p, _ = Profile.objects.get_or_create(user=user)
+    p = track(user)
     data = request.data
     if not isinstance(data, dict):
         raise ValidationError("Expected an object.")
@@ -280,8 +320,15 @@ def action(request, op):
             raise ValidationError("Invalid identifier.")
     try:
         if op == "logout":
-            Conversation.objects.filter(user=user, context__temporary=True).delete()
+            Conversation.objects.filter(user=user, temporary=True).delete()
             logout(request)
+        elif op == "language":
+            code = data.get("language")
+            if not isinstance(code, str) or code not in PACKS:
+                raise ValidationError("Unsupported language.")
+            a = account(user)
+            a.language = code
+            a.save(update_fields=["language"])
         elif op == "password":
             value = data.get("password", "")
             if not isinstance(value, str) or not isinstance(data.get("current"), str):
@@ -303,23 +350,25 @@ def action(request, op):
             if data.get("mode", "practice") == "practice":
                 return Response(learn.start(p, data))
             with transaction.atomic():
-                p = Profile.objects.select_for_update().get(user=user)
-                Run.objects.filter(user=user, finished=False, cancelled=False).exclude(
-                    mode="practice"
-                ).update(cancelled=True)
+                p = Profile.objects.select_for_update().get(**owned(user))
+                Run.objects.filter(
+                    **owned(user), finished=False, cancelled=False
+                ).exclude(mode="practice").update(cancelled=True)
                 return Response(learn.start(p, data))
         elif op in ("submit", "cancel"):
-            run = get_object_or_404(Run, user=user, pk=data.get("id"))
+            run = get_object_or_404(Run, **owned(user), pk=data.get("id"))
             if op == "submit":
                 return Response(learn.submit(user, run, data))
             run.cancelled = True
             run.save(update_fields=["cancelled"])
         elif op == "clear-chats":
-            Conversation.objects.filter(user=user).delete()
+            Conversation.objects.filter(**owned(user)).delete()
         elif op == "rate":
             with transaction.atomic():
                 attempt = get_object_or_404(
-                    Attempt.objects.select_for_update(), user=user, id=data.get("id")
+                    Attempt.objects.select_for_update(),
+                    **owned(user),
+                    id=data.get("id"),
                 )
                 rating = data.get("rating")
                 if rating not in ("easy", "right", "hard") or attempt.rating:
@@ -327,7 +376,7 @@ def action(request, op):
                 attempt.rating = rating
                 attempt.save(update_fields=["rating"])
                 if attempt.skill in SKILLS:
-                    p = Profile.objects.select_for_update().get(user=user)
+                    p = Profile.objects.select_for_update().get(**owned(user))
                     offsets = learn.prefs(p)["offsets"].copy()
                     skill = attempt.skill
                     base = (
@@ -344,7 +393,7 @@ def action(request, op):
                     preferences(p, {"offsets": offsets})
         elif op == "chat":
             if data.get("id"):
-                chat = get_object_or_404(Conversation, user=user, id=data["id"])
+                chat = get_object_or_404(Conversation, **owned(user), id=data["id"])
                 if data.get("delete"):
                     chat.delete()
                     return Response({"ok": True})

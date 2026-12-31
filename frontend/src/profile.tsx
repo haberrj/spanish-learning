@@ -1,3 +1,5 @@
+import { Security } from "./account";
+import { translate as t } from "./shared";
 import { useState } from "react";
 import { Check, Trash2, Pencil, Bookmark } from "lucide-react";
 import {
@@ -69,7 +71,7 @@ export function Progress() {
   const peak = scores.length ? Math.max(...scores) : 0;
   return (
     <>
-      <Title title="Progress" tag="Your Spanish journey">
+      <Title title="Progress" tag={"Your " + s.pack.name + " journey"}>
         <button onClick={() => go("tests")}>
           Take a test <Next />
         </button>
@@ -364,13 +366,13 @@ export function SettingsView() {
         />
       </label>
     );
-  const levels = bands.slice(1).map((b, i) => [String(i + 1), b]);
+  const levels = bands.map((b, i) => [String(i), b]);
   return (
     <>
       <Title title="Settings" tag="Make it yours" />
       <div className="stack">
         <section className="card stack">
-          <h2>Learning plan</h2>
+          <h2>{t("Learning plan")}</h2>
           <div className="grid2">
             {field("goal", "Learning goal")}
             {field("target", "Target level", levels)}
@@ -414,15 +416,7 @@ export function SettingsView() {
         <section className="card stack">
           <h2>Conversation</h2>
           <div className="grid2">
-            {field("dialect", "Spanish variety", [
-              ["es-MX", "Mexico"],
-              ["es-PR", "Puerto Rico"],
-              ["es-CO", "Colombia"],
-              ["es-AR", "Argentina"],
-              ["es-ES", "Spain"],
-              ["es-CL", "Chile"],
-              ["es-PE", "Peru"],
-            ])}
+            {field("dialect", s.pack.name + " variety", s.pack.dialects)}
             {field("corrections", "Corrections", [
               ["End", "At the end"],
               ["Immediate", "As we talk"],
@@ -471,6 +465,7 @@ export function SettingsView() {
           </button>
           <strong role="status">{saved}</strong>
         </div>
+        <Security />
         <section className="card stack">
           <h2>Account</h2>
           <p>

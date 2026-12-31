@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -93,3 +94,100 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "").rstrip("/")
 AI_EXTRA_PROVIDERS = os.getenv("AI_EXTRA_PROVIDERS", "")
+
+ENVIRONMENT = os.getenv("RUMBO_ENV", "development")
+DATA_KEYS = list(filter(None, os.getenv("DATA_KEYS", "").split(",")))
+SITE_URL = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
+FEATURES = dict(json.loads(os.getenv("FEATURES") or "{}"))
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1") == "1"
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.getenv("FROM_EMAIL", "studio@localhost")
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FILES = 1
+FILE_UPLOAD_MAX_MEMORY_SIZE = 9 * 1024 * 1024
+SESSION_COOKIE_SAMESITE = CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_REFERRER_POLICY = "same-origin"
+SECRET_KEY_FALLBACKS = list(filter(None, os.getenv("OLD_SECRET_KEYS", "").split(",")))
+if ENVIRONMENT not in ("development", "staging", "production"):
+    raise ValueError("Invalid environment")
+if ENVIRONMENT != "development":
+    if (
+        DEBUG
+        or not SESSION_COOKIE_SECURE
+        or not DATA_KEYS
+        or not SITE_URL.startswith("https://")
+        or len(SECRET_KEY) < 50
+        or "*" in ALLOWED_HOSTS
+    ):
+        raise ValueError(
+            "Set independent keys, HTTPS, site URL and explicit hosts for deployment"
+        )
+    from cryptography.fernet import Fernet
+
+    for data_key in DATA_KEYS:
+        Fernet(data_key)
+    if (
+        DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql"
+        or DATABASES["default"].get("OPTIONS", {}).get("sslmode") != "verify-full"
+    ):
+        raise ValueError(
+            "Configure a dedicated PostgreSQL database with sslmode=verify-full"
+        )
+    if AI_KEY and not AI_URL.startswith("https://"):
+        raise ValueError("Use HTTPS for credentialed AI endpoints.")
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv("HSTS_SUBDOMAINS") == "1"
+    SECURE_HSTS_PRELOAD = (
+        SECURE_HSTS_INCLUDE_SUBDOMAINS and os.getenv("HSTS_PRELOAD") == "1"
+    )
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r"^health/live$"]
+    SECURE_HSTS_SECONDS = 31536000
+MIDDLEWARE.insert(1, "study.platform.Guard")
+AUTHENTICATION_BACKENDS = ["study.accounts.Authentication"]
+FREE_CALLS = int(os.getenv("FREE_CALLS", "80"))
+PREMIUM_CALLS = int(os.getenv("PREMIUM_CALLS", "80"))
+AUDIO_REGION = os.getenv("AUDIO_REGION", "")
+AUDIO_KEY = os.getenv("AUDIO_KEY", "")
+AUDIO_LOCALES = os.getenv("AUDIO_LOCALES", "").split()
+AUDIO_RATE = os.getenv("AUDIO_RATE", "")
+VIDEO_ORIGIN = os.getenv("VIDEO_ORIGIN", "")
+CURRENCIES = os.getenv("CURRENCIES", "").lower().split()
+STRIPE_KEY = os.getenv("STRIPE_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+PREMIUM_PRICE = os.getenv("PREMIUM_PRICE", "")
+COMMISSION_BPS = os.getenv("COMMISSION_BPS", "")
+MERCHANT = os.getenv("MERCHANT", "")
+SPONSOR = os.getenv("SPONSOR", "")
+ALERT_EMAIL = os.getenv("ALERT_EMAIL", "")
+NEWS_RIGHTS = os.getenv("NEWS_RIGHTS", "").split()
+OPERATOR = os.getenv("OPERATOR", "")
+CONTACT = os.getenv("CONTACT", "")
+PROVIDER_NOTICE = os.getenv("PROVIDER_NOTICE", "")
+TERMS = os.getenv("TERMS", "")
+
+EMAIL_TIMEOUT = 12
+SESSION_COOKIE_HTTPONLY = True
+# Never include query strings, usernames, uploaded files or provider replies in HTTP access logs.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"safe": {"format": "{levelname} {name}", "style": "{"}},
+    "handlers": {"redacted": {"class": "logging.StreamHandler", "formatter": "safe"}},
+    "loggers": {
+        key: {"handlers": ["redacted"], "level": "WARNING", "propagate": False}
+        for key in [
+            "django.request",
+            "django.security",
+            "django.server",
+            "httpx",
+            "httpcore",
+        ]
+    },
+}

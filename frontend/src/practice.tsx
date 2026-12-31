@@ -37,7 +37,7 @@ export function Practice({ lessons }: { lessons: boolean }) {
         <Title tag="Build a foundation" title="Lessons">
           <Field
             label="Level"
-            options={bands.slice(1)}
+            options={bands}
             value={bands[band]}
             onChange={(v) => setBand(bands.indexOf(v))}
           />
@@ -51,10 +51,20 @@ export function Practice({ lessons }: { lessons: boolean }) {
                   <h2>{t.topic}</h2>
                   <Audio text={t.passage} compact />
                 </div>
-                <div className="passage" lang="es">
+                <div className="passage" lang={s.language} dir={s.pack.dir}>
                   {t.passage}
                 </div>
+                <small>
+                  {t.sublevel} ·{" "}
+                  {t.complete
+                    ? "Completed"
+                    : t.ready
+                      ? "Ready"
+                      : "Suggested first · " + t.prerequisite}
+                </small>
+                <strong>{t.objective}</strong>
                 <p>{t.tip}</p>
+                <small>{t.reference}</small>
                 <div className="row">
                   {skills.map((k) => (
                     <button
@@ -126,20 +136,22 @@ export function Practice({ lessons }: { lessons: boolean }) {
               label="Direction"
               value={direction}
               options={[
-                ["en-es", "English → Spanish"],
-                ["es-en", "Spanish → English"],
+                ["en-es", "English → " + s.pack.name],
+                ["es-en", s.pack.name + " → English"],
               ]}
               onChange={setDirection}
             />
-            <Field
-              label="Word list"
-              value={rank}
-              options={["100", "250", "500", "1017"].map((n) => [
-                n,
-                "First " + n + " entries",
-              ])}
-              onChange={setRank}
-            />
+            {s.language === "es" && (
+              <Field
+                label="Word list"
+                value={rank}
+                options={["100", "250", "500", "1017"].map((n) => [
+                  n,
+                  "First " + n + " entries",
+                ])}
+                onChange={setRank}
+              />
+            )}
             <button
               onClick={() =>
                 start({ skill: "vocabulary", direction, rank: Number(rank) })
@@ -280,7 +292,7 @@ export function Tests() {
   const [skill, setSkill] = useState("reading");
   return (
     <>
-      <Title title="Level tests" tag="Your Spanish, today" />
+      <Title title="Level tests" tag={"Your " + s.pack.name + ", today"} />
       <div className="stack">
         {s.resume && (
           <div className="card row spread">
@@ -426,7 +438,7 @@ export function Exercise({ initial }: { initial: RecordData }) {
       {test && <Meter value={run.position / run.total} />}
       <section className="card stack question">
         {q.passage && (!audio || help) && (
-          <div className="passage" lang="es">
+          <div className="passage" lang={s.language} dir={s.pack.dir}>
             {q.passage}
           </div>
         )}
@@ -442,11 +454,14 @@ export function Exercise({ initial }: { initial: RecordData }) {
         )}
         {q.skill === "vocabulary" && (
           <small>
-            Translate into {q.direction === "es-en" ? "English" : "Spanish"}.
+            Translate into {q.direction === "es-en" ? "English" : s.pack.name}.
             Include written accents.
           </small>
         )}
-        <h2>{q.prompt}</h2>
+        <h2 dir="auto">{q.prompt}</h2>
+        {q.references?.length > 0 && (
+          <small>Grammar references · {q.references.join(", ")}</small>
+        )}
         {q.choices ? (
           q.choices.map((choice: string) => (
             <button

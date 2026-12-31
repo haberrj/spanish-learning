@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Rumbo offline</title>
+  <style>
+    body {
+      font: 1.1rem/1.6 system-ui;
+      margin: 6vh auto;
+      padding: 1rem;
+      max-width: 38rem;
+      color: #153f38;
+      background: #fcfaf5;
+    }
+    input,
+    button,
+    select {
+      font: inherit;
+      margin: 0.3rem 0;
+      padding: 0.6rem;
+      border-radius: 0.6rem;
+      border: 1px solid #536e67;
+    }
+    button {
+      background: #164b42;
+      color: white;
+    }
+    p {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <main>
+    <a href="/">Return to Rumbo</a>
+    <h1>Review offline</h1>
+    <p>
+      Bookmark this page. Download your current language’s lessons and first 500
+      cards while signed in. Your passphrase protects one local copy on this
+      browser. Sync before replacing it.
+    </p>
+    <label
+      >Local passphrase (12+ characters)<br /><input
+        type="password"
+        id="pass"
+        autocomplete="off"
+    /></label>
+    <div>
+      <button id="save">Download</button> <button id="open">Unlock</button>
+      <button id="sync">Sync reviews</button>
+      <button id="clear">Erase copy</button>
+    </div>
+    <p role="status" id="status"></p>
+    <section id="review"></section>
+    <section id="lessons"></section>
+  </main>
+  <script src="offline.js"></script>
+</html>

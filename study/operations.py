@@ -1,0 +1,226 @@
+from datetime import timedelta
+
+from django.db import connection
+from django.db.models import Avg, Count, Q, Sum
+from django.db.models.functions import TruncMonth
+from django.http import JsonResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from rest_framework.decorators import api_view
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+
+from .models import (
+    Account,
+    Attempt,
+    Course,
+    Enrollment,
+    Job,
+    Metric,
+    Order,
+    Review,
+    Usage,
+)
+from .packs import PACKS, account
+from .platform import audit, require
+
+
+def worker_ok():
+    return Job.objects.filter(
+        kind="heartbeat", due__gte=timezone.now() - timedelta(minutes=5)
+    ).exists()
+
+
+def health(request, check):
+    if check == "live":
+        return JsonResponse({"live": True})
+    try:
+        connection.ensure_connection()
+        ok = worker_ok()
+        return JsonResponse(
+            {"database": True, "worker": ok},
+            status=503 if check == "ready" and not ok else 200,
+        )
+    except Exception:
+        return JsonResponse({"database": False, "worker": False}, status=503)
+
+
+def reliability(rows):
+    # Split halves per test with at least four scored observations, adjusted for test length.
+    from statistics import StatisticsError, correlation, mean
+
+    groups = {}
+    for run, value in (
+        rows.filter(run__finished=True, score__isnull=False)
+        .exclude(run__mode="practice")
+        .order_by("position")
+        .values_list("run_id", "score")
+    ):
+        groups.setdefault(run, []).append(value)
+    pairs = [(mean(v[::2]), mean(v[1::2])) for v in groups.values() if len(v) >= 4]
+    if len(pairs) < 20:
+        return None
+    try:
+        r = correlation(*zip(*pairs))
+        return round(2 * r / (1 + r), 3) if r > 0 else None
+    except StatisticsError:
+        return None
+
+
+@api_view(["GET"])
+def report(request, compact=False):
+    a = account(request.user)
+    require(request.user.has_perm("study.analytics"))
+    today = timezone.localdate()
+    q = request.query_params
+    try:
+        start = parse_date(q.get("from", str(today - timedelta(days=29))))
+        end = parse_date(q.get("to", str(today)))
+        lang = q.get("language", "")
+        if (
+            not start
+            or not end
+            or not 0 <= (end - start).days <= 366
+            or end > today
+            or (lang and lang not in PACKS)
+        ):
+            raise ValueError()
+    except ValueError:
+        raise ValidationError("Select a valid language and up to 367 days.") from None
+    audit(
+        a, "metrics.summary" if compact else "metrics.report", f"{start}/{end}/{lang}"
+    )
+    span = (start, end)
+    consent = Account.objects.filter(settings__analytics=True)
+    attempts = Attempt.objects.filter(user_id__in=consent.values("user"))
+    usage = Usage.objects.filter(created__date__range=span)
+    orders = Order.objects.filter(created__date__range=span)
+    if lang:
+        attempts = attempts.filter(language=lang)
+        usage = usage.filter(language=lang)
+        orders = orders.filter(revision__course__language=lang)
+    now = attempts.filter(created__date__range=span)
+    days = (end - start).days + 1
+    old = (
+        attempts.filter(
+            created__date__range=(
+                start - timedelta(days=days),
+                start - timedelta(days=1),
+            )
+        )
+        .values("user")
+        .distinct()
+    )
+    users = now.values("user").distinct()
+
+    def safe(n):
+        return n if n >= 5 else None
+
+    n = safe(users.count())
+    prior = safe(old.count())
+    returning = safe(users.filter(user_id__in=old).count())
+    money = list(
+        orders.filter(status="paid")
+        .values("currency")
+        .annotate(
+            sales=Count("pk"),
+            gross_minor=Sum("amount"),
+            commission_minor=Sum("commission"),
+        )
+    )
+    data = dict(
+        active=n,
+        previous=prior,
+        returning=returning,
+        retention=round(returning / prior, 3) if prior and returning else None,
+        sales=money,
+        worker=worker_ok(),
+        jobs_failed=Job.objects.filter(state="failed").count(),
+        ai=usage.aggregate(
+            calls=Count("pk"),
+            errors=Count("pk", filter=Q(success=False)),
+            latency_ms=Avg("latency_ms"),
+            usd=Sum("estimated_usd"),
+            unpriced=Count("pk", filter=Q(estimated_usd=None)),
+        ),
+    )
+    if compact:
+        return Response(data)
+    converted = safe(
+        orders.filter(buyer__user_id__in=users, status__in=("active", "paid"))
+        .values("buyer")
+        .distinct()
+        .count()
+    )
+    cohorts = []
+    for group in (
+        consent.filter(user__date_joined__date__range=span)
+        .annotate(month=TruncMonth("user__date_joined"))
+        .values("month")
+        .annotate(total=Count("pk"))
+        .filter(total__gte=5)
+    ):
+        month = group["month"]
+        active = safe(
+            users.filter(
+                user__date_joined__year=month.year, user__date_joined__month=month.month
+            ).count()
+        )
+        cohorts.append(
+            dict(
+                month=month.strftime("%Y-%m"), registered=group["total"], active=active
+            )
+        )
+    data.update(
+        cohorts=cohorts,
+        conversion=round(converted / n, 3) if n and converted else None,
+        churned=safe(orders.filter(status="cancelled").count()),
+        reliability=reliability(now) if n else None,
+        completion=list(
+            Enrollment.objects.filter(
+                created__date__range=span,
+                student__in=consent,
+                revision__course__language__in=[lang] if lang else PACKS.keys(),
+            )
+            .values("revision__course__language")
+            .annotate(
+                learners=Count("student", distinct=True),
+                started=Count("pk"),
+                completed=Count("awarded"),
+            )
+            .filter(learners__gte=5)
+        ),
+        skills=list(
+            now.filter(assisted=False, score__isnull=False)
+            .values("language", "skill", "level")
+            .annotate(
+                learners=Count("user", distinct=True),
+                mean=Avg("score"),
+                responses=Count("pk"),
+            )
+            .filter(learners__gte=5)
+        ),
+        providers=list(
+            usage.values("language", "purpose", "provider", "model").annotate(
+                calls=Count("pk"),
+                valid=Count("pk", filter=Q(success=True)),
+                quality=Avg("quality"),
+                latency_ms=Avg("latency_ms"),
+                seconds=Sum("audio_seconds"),
+                usd=Sum("estimated_usd"),
+            )
+        ),
+        routes=list(
+            Metric.objects.filter(day__range=span)
+            .values("route")
+            .annotate(requests=Sum("calls"), errors=Sum("failed"), ms=Sum("elapsed_ms"))
+        ),
+        pending=Course.objects.filter(status="pending").count()
+        + Review.objects.filter(status="pending").count(),
+        mail=list(
+            Job.objects.filter(kind="mail", created__date__range=span)
+            .values("state")
+            .annotate(count=Count("pk"))
+        ),
+    )
+    return Response(data)

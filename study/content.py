@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .models import Attempt
+from .packs import HEBREW_WORDS, language, owned
 
 DATA = Path(__file__).parent / "data"
 SKILLS = ("reading", "listening", "writing", "speaking")
@@ -40,7 +41,23 @@ for row in WORDS:
         )
 
 
-def vocabulary(direction, rank, term):
+def vocabulary(direction, rank, term, lang="es"):
+    if lang == "he":
+        rows = [r for r in HEBREW_WORDS if not term or r[0] == term] or HEBREW_WORDS
+        word, meaning = random.choice(rows)
+        return dict(
+            item="he-" + word,
+            direction=direction,
+            rank=rank,
+            topic=word,
+            level=1,
+            skill="vocabulary",
+            prompt=word if direction == "es-en" else meaning,
+            answers=[meaning]
+            if direction == "es-en"
+            else [w for w, m in HEBREW_WORDS if m == meaning],
+            tip=word + " · " + meaning,
+        )
     col = "Word" if direction == "es-en" else "Translation"
     words = [
         w for w in WORDS if int(w["Rank"]) <= rank and (not term or w["Word"] == term)
@@ -72,15 +89,17 @@ def vocabulary(direction, rank, term):
 
 def exercise(user, skill, level, topic="", production=False, exclude=()):
     recent = list(
-        Attempt.objects.filter(user=user, skill=skill)
+        Attempt.objects.filter(**owned(user), skill=skill)
         .order_by("-created")
         .values_list("item", flat=True)[:12]
     )
     options = [
-        s for s in BANK if (s["topic"] == topic if topic else s["level"] == level)
+        s
+        for s in lessons(language(user))
+        if (s["topic"] == topic if topic else s["level"] == level)
     ]
     if not options:
-        options = [s for s in BANK if s["level"] == level]
+        options = [s for s in lessons(language(user)) if s["level"] == level]
     random.shuffle(options)
 
     def priority(s):
@@ -106,3 +125,30 @@ def exercise(user, skill, level, topic="", production=False, exclude=()):
     else:
         q.update(prompt=s["phrase"], answers=s["answer"], tip=s["tip"])
     return q
+
+
+def lessons(language):
+    from .packs import HEBREW, STARTERS
+
+    return STARTERS + BANK if language == "es" else HEBREW
+
+
+def curriculum(p):
+    rows = lessons(p.language)
+    complete = set(
+        Attempt.objects.filter(
+            user=p.user, language=p.language, assisted=False, score__gte=0.75
+        ).values_list("item", flat=True)
+    )
+    for index, s in enumerate(rows):
+        band = s["level"]
+        peers = [item for item in rows if item["level"] == band]
+        yield dict(
+            **{k: s[k] for k in ("topic", "level", "tip", "passage")},
+            objective=s["task"],
+            sublevel=f"{BANDS[band]}.{peers.index(s) + 1}",
+            prerequisite=rows[index - 1]["topic"] if index else "",
+            ready=not index or rows[index - 1]["id"] in complete,
+            complete=s["id"] in complete,
+            reference=f"Rumbo · {p.language} · {s['id']} · 1",
+        )

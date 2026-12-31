@@ -74,7 +74,7 @@ def request_for(target, payload):
         }
     if target.protocol == "transcription":
         return "/audio/transcriptions", {
-            "data": {"model": model, "language": "es"},
+            "data": {"model": model, "language": payload.get("language", "es")},
             "files": {"file": payload["file"]},
         }
     if target.protocol == "responses":

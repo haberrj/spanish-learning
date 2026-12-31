@@ -58,10 +58,12 @@ def check(playwright, password, base):
     browser = playwright.chromium.launch(
         executable_path=os.getenv("CHROMIUM_BIN") or None
     )
-    p = browser.new_page(viewport={"width": 1366, "height": 920})
+    p = browser.new_page(
+        reduced_motion="reduce", viewport={"width": 1366, "height": 920}
+    )
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
-    p.set_default_timeout(6000)
+    p.set_default_timeout(10000)
     # Provide repeatable microphone input in CI. No external speech requests.
     p.add_init_script("""window.SpeechRecognition=class {
       start(){this.onresult({results:[[{transcript:"reservamos"}]]}); this.onend()}
@@ -130,6 +132,106 @@ def check(playwright, password, base):
     ]:
         click(name)
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    click("Trainers")
+    p.get_by_label("Front", exact=True).fill("un café")
+    p.get_by_label("Back", exact=True).fill("a coffee")
+    click("Add one phrase")
+    expect(p.get_by_text("un café", exact=True)).to_be_visible()
+    click("Reveal")
+    click("Good")
+    expect(p.get_by_text("Saved", exact=True)).to_be_visible()
+    click("Verbs")
+    expect(p.get_by_role("heading", name="Conjugation")).to_be_visible()
+    click("Listening")
+    click("Classes")
+    click("Manage")
+    p.get_by_label("School name").fill("Test club")
+    p.get_by_label("Seat limit").fill("5")
+    click("Create school")
+    p.get_by_label("Class title").fill("Wednesday")
+    click("Create class")
+    expect(p.get_by_text("Test club · Wednesday")).to_be_visible()
+    click("Studio")
+    p.get_by_label("Course title").fill("Small talk")
+    p.get_by_label("Learning objective").fill("Greet a friend")
+    p.get_by_label("Source and permission").fill("Original")
+    p.get_by_label("Lesson text").fill("Buenos días")
+    p.get_by_label("Question", exact=True).fill("Buenos ___")
+    p.get_by_label("Accepted answer").fill("días")
+    p.get_by_label("I reviewed").check()
+    click("Save private revision")
+    expect(p.get_by_text("Small talk · private")).to_be_visible()
+    click("Help")
+    click("Operations")
+    click("Run report")
+    expect(p.get_by_text("Export report")).to_be_visible()
+    p.set_viewport_size({"width": 1280, "height": 920})
+    click("Settings")
+    p.get_by_role("combobox", name="Theme").select_option("dark")
+    p.reload()
+    expect(p.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(p.get_by_role("combobox", name="Theme")).to_have_value("dark")
+    click("Today")
+    p.keyboard.press("Tab")
+    assert p.evaluate("document.activeElement.tagName !== 'BODY'")
+    findings = []
+    p.evaluate(Path("frontend/node_modules/axe-core/axe.min.js").read_text())
+    for theme in ("dark", "light"):
+        p.evaluate(
+            "(t)=>{localStorage.setItem('rumbo.theme',t);dispatchEvent(new Event('rumbo-theme'))}",
+            theme,
+        )
+        for page in (
+            "Today",
+            "Settings",
+            "Trainers",
+            "Classes",
+            "Help",
+            "Practice",
+            "Lessons",
+            "Conversation",
+            "Progress",
+            "My library",
+            "Level tests",
+            "Operations",
+        ):
+            click(page)
+            p.locator("main h1").first.wait_for()
+            violations = p.evaluate(
+                """async()=> (await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}})).violations.map(v=>[v.id,v.nodes.slice(0,15).map(n=>[n.target,n.failureSummary])])"""
+            )
+            if violations:
+                findings.append((theme, page, violations))
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
+                page
+            )
+            if page == "Today":
+                shot = p.screenshot()
+                if theme == "dark":
+                    dark = shot
+                else:
+                    assert shot != dark
+                if os.getenv("SCREENSHOT_DIR"):
+                    (Path(os.environ["SCREENSHOT_DIR"]) / (theme + ".png")).write_bytes(
+                        shot
+                    )
+    print("Axe findings", findings, flush=True)
+    assert not findings
+    p.goto(base + "/static/offline.html")
+    p.get_by_label("Local passphrase").fill("a test passphrase")
+    click("Download")
+    expect(p.get_by_role("status")).to_contain_text("Saved.")
+    p.context.set_offline(True)
+    p.reload()
+    p.get_by_label("Local passphrase").fill("a test passphrase")
+    click("Unlock")
+    expect(p.get_by_role("status")).to_contain_text("Unlocked.")
+    click("Reveal")
+    click("Easy")
+    expect(p.get_by_text("1 reviews waiting to sync.")).to_be_visible()
+    p.context.set_offline(False)
+    click("Sync reviews")
+    expect(p.get_by_role("status")).to_contain_text("Synchronized.")
     p.goto(base + "/admin/")
     expect(p.get_by_text("Users", exact=True).first).to_be_visible()
     p.set_viewport_size({"width": 1366, "height": 920})
@@ -203,7 +305,12 @@ def main():
 
         call_command("migrate", verbosity=0, interactive=False)
         call_command("collectstatic", verbosity=0, interactive=False)
-        User.objects.create_superuser("learner", "", secret)
+        from study.models import Account
+
+        Account.objects.create(
+            user=User.objects.create_superuser("learner", "", secret),
+            settings={"ai": True, "audio": True},
+        )
         # Rebuild middleware after collecting the static assets.
         from django.core.wsgi import get_wsgi_application
 

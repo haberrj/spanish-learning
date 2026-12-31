@@ -10,7 +10,10 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .models import AIModel, Profile, Protocol, Task, TaskRoute, Usage
+from .budget import allowance, ceiling, estimate, spent
+from .models import Account, AIModel, Protocol, Task, TaskRoute, Usage
+from .packs import account, language
+from .platform import enqueue
 from .providers import ProviderRefusal, parse_output, providers, request_for
 
 
@@ -66,26 +69,51 @@ def enabled(task):
     return route(task).primary is not None
 
 
-def reserve(user, task, target, role, request_id, *, needs_review):
+def reserve(user, task, target, role, request_id, *, needs_review, payload):
     # Serialize the quota decision only, never slow network I/O.
     with transaction.atomic():
-        profile = Profile.objects.select_for_update().get(user=user)
+        a = Account.objects.select_for_update().get(pk=account(user).pk)
+        if not a.settings.get("ai") or (
+            task in ("transcription", "speech", "pronunciation")
+            and not a.settings.get("audio")
+        ):
+            raise Unavailable("Enable the required AI and audio consent in Settings.")
+        cost = estimate(target, payload)
+        cap_usd = ceiling(a)
+        if cap_usd is not None:
+            if cost is None:
+                raise Unavailable("This route needs rates to run with a budget.")
+            total = spent(a) + cost
+            if total > cap_usd:
+                raise Unavailable("Daily AI budget reached.")
+            if total >= cap_usd * Decimal("0.8"):
+                enqueue(
+                    f"budget-{a.pk}-{timezone.localdate()}",
+                    "alert",
+                    {"reason": "AI budget at 80%"},
+                )
+        cap = allowance(a)
         used = Usage.objects.filter(
             user=user, created__date=timezone.localdate()
         ).count()
-        if used >= profile.daily_limit:
+        if used >= cap:
             raise Unavailable("Today's AI allowance has been used.")
-        if needs_review and used + 2 > profile.daily_limit:
+        if needs_review and used + 2 > cap:
             raise Unavailable(
                 "This assessment requires two remaining AI requests for grading and review."
             )
         return Usage.objects.create(
             user=user,
+            language=language(user),
             model=target.model,
             provider=target.provider,
             purpose=task,
             role=role,
             request_id=request_id,
+            reserved_usd=cost or 0,
+            estimated_usd=cost if "seconds" in payload or "text" in payload else None,
+            characters=len(payload.get("text", "")),
+            audio_seconds=payload.get("seconds"),
             failure="pending",
         )
 
@@ -140,7 +168,13 @@ def dispatch(user, plan, payload, check, *, request_id=None, review=False):
         path, kwargs = request_for(target, payload)
         headers = {"Authorization": "Bearer " + provider.key} if provider.key else {}
         row = reserve(
-            user, plan.task, target, role, request_id, needs_review=needs_review
+            user,
+            plan.task,
+            target,
+            role,
+            request_id,
+            needs_review=needs_review,
+            payload=payload,
         )
         started = time.monotonic()
         try:

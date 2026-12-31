@@ -2,7 +2,18 @@ from django import forms
 from django.contrib import admin
 from django.db.models import Avg, Count, Q, Sum
 
-from .models import AIModel, Profile, Story, Task, TaskRoute, Usage
+from .models import (
+    Account,
+    AIModel,
+    Announcement,
+    Audit,
+    Job,
+    Profile,
+    Story,
+    Task,
+    TaskRoute,
+    Usage,
+)
 from .providers import providers
 from .watchdog import resolve
 
@@ -11,12 +22,15 @@ admin.site.site_header = "Rumbo administration"
 
 @admin.register(Profile)
 class Limits(admin.ModelAdmin):
-    fields = ("user", "daily_limit", "xp")
-    readonly_fields = ("user", "xp")
-    list_display = ("user", "daily_limit", "xp")
+    fields = ("user", "language", "daily_limit", "xp")
+    readonly_fields = ("user", "language", "xp")
+    list_display = ("user", "language", "daily_limit", "xp")
 
     def has_add_permission(self, request):
         return False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(language="es")
 
 
 class ModelForm(forms.ModelForm):
@@ -159,3 +173,38 @@ class UsageReport(admin.ModelAdmin):
 
 
 admin.site.register(Story)
+
+
+@admin.register(Account)
+class AccountAdmin(admin.ModelAdmin):
+    list_display = ("user", "language", "verified", "teacher_verified", "daily_usd")
+    fields = (
+        "user",
+        "language",
+        "verified",
+        "biography",
+        "teacher_verified",
+        "daily_usd",
+    )
+    readonly_fields = ("user", "language", "biography")
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(Audit, Job)
+class ReadOnly(admin.ModelAdmin):
+    def get_fields(self, request, obj=None):
+        return [f.name for f in self.model._meta.fields if f.name != "payload"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+admin.site.register(Announcement)

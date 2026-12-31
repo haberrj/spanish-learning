@@ -24,6 +24,82 @@ export function Tutor() {
     [voice, record] = useState(false),
     [autoplay, play] = useState(false),
     [summary, end] = useState(false);
+  const [caption, showCaption] = useState(""),
+    [live, setLive] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  function interrupt() {
+    active.current?.abort();
+    active.current = null;
+    stopPlayback();
+    setLive(false);
+    showCaption("");
+  }
+  useEffect(
+    () => () => {
+      active.current?.abort();
+      stopPlayback();
+    },
+    [],
+  );
+  async function talk(message: string) {
+    interrupt();
+    const control = new AbortController();
+    active.current = control;
+    setLive(true);
+    set(message);
+    record(true);
+    try {
+      const resp = await fetch("/api/v1/live", {
+        method: "POST",
+        signal: control.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken":
+            document.cookie
+              .split("; ")
+              .find((x) => x.startsWith("csrftoken="))
+              ?.split("=")[1] || "",
+        },
+        body: JSON.stringify({ id: chat?.id, message }),
+      });
+      if (!resp.ok || !resp.body) throw Error();
+      const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "",
+        reply = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.error) throw Error();
+          if (event.delta) {
+            reply += event.delta;
+            showCaption(reply);
+          }
+          if (event.chat) {
+            update(event.chat);
+            showCaption("");
+            if (!autoplay)
+              playSpeech(reply, s, chat?.context.speed).catch(() =>
+                showCaption("Playback unavailable. Read the captions above."),
+              );
+            return;
+          }
+        }
+      }
+      throw Error();
+    } catch {
+      if (!control.signal.aborted)
+        showCaption(
+          "Live replies unavailable. Use Send to try your message normally.",
+        );
+    } finally {
+      if (active.current === control) setLive(false);
+    }
+  }
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (chat) bottom.current?.scrollIntoView({ block: "nearest" });
@@ -38,7 +114,7 @@ export function Tutor() {
       );
   }
   function sendTurn(message: string) {
-    if (message.trim() && !busy)
+    if (message.trim() && !busy && !live)
       send("chat", { id: chat?.id, message, voice }, update);
   }
   const names: Record<string, string> = {
@@ -53,6 +129,7 @@ export function Tutor() {
   };
   const pending = s.notes.filter((x) => x.kind === "memory" && !x.confirmed);
   function leave() {
+    interrupt();
     stopPlayback();
     if (chat?.context.temporary) send("chat", { id: chat.id, delete: true });
     setChat(undefined);
@@ -73,7 +150,7 @@ export function Tutor() {
       {!chat ? (
         <div className="grid2">
           <section className="card stack">
-            <h2>¿De qué hablamos?</h2>
+            <h2>{s.language === "es" ? "¿De qué hablamos?" : "על מה נדבר?"}</h2>
             {!s.ai && (
               <div className="notice">
                 Guided mode offers conversation starters and fixed follow-ups.
@@ -218,7 +295,7 @@ export function Tutor() {
           </small>
           {chat.turns.map((t: RecordData, i: number) => (
             <div className={"bubble " + t.role} key={i}>
-              <div>{t.text}</div>
+              <div dir="auto">{t.text}</div>
               {t.role === "tutor" && (
                 <Audio text={t.text} speed={chat.context.speed} compact />
               )}
@@ -232,12 +309,36 @@ export function Tutor() {
               )}
             </div>
           ))}
+          {caption && (
+            <div className="notice" role="status">
+              {caption}
+            </div>
+          )}
+          {s.ai &&
+            s.account.options.audio &&
+            chat.mode !== "News" &&
+            !summary && (
+              <details>
+                <summary>Live voice · captions &amp; spoken replies</summary>
+                <small>
+                  Speak to send immediately. Uses your conversation route and AI
+                  allowance. Live turns skip separate corrections and memory
+                  extraction.
+                </small>
+                <div className="row">
+                  {!live && <RecordVoice onText={talk} />}
+                  <button onClick={interrupt}>Interrupt</button>
+                </div>
+              </details>
+            )}
           <div ref={bottom} />
           {!summary ? (
             <div className="compose stack">
               <textarea
                 rows={2}
-                placeholder="Write in Spanish or ask for an adjustment…"
+                placeholder={
+                  "Write in " + s.pack.name + " or ask for an adjustment…"
+                }
                 aria-label="Message"
                 value={text}
                 maxLength={3000}
@@ -265,7 +366,7 @@ export function Tutor() {
                   </button>
                 </div>
                 <button
-                  disabled={busy || !text.trim()}
+                  disabled={busy || live || !text.trim()}
                   onClick={() => sendTurn(text)}
                 >
                   Send <Send size={16} />
