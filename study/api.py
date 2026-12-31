@@ -31,6 +31,7 @@ from .models import (
     Usage,
 )
 from .packs import account
+from .phrases import SPANISH
 from .platform import audit, limit, mail, number, require, string, uid
 
 
@@ -58,6 +59,7 @@ def area(request, section):
                     )
                 ),
                 verbs=training.VERBS if a.language == "es" else {},
+                phrases=SPANISH if a.language == "es" else {},
             )
         )
     if section == "classes":

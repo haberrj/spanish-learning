@@ -315,6 +315,17 @@ function App() {
       : "today",
   );
   const pending = useRef(false);
+  const workspace = useRef<HTMLElement>(null);
+  const sectionName = t(routes[run ? "practice" : page][0]);
+  useEffect(() => {
+    document.title = s?.name
+      ? sectionName + " · Rumbo"
+      : "Rumbo · Language studio";
+  }, [s?.name, sectionName]);
+  useEffect(() => {
+    if (!document.querySelector("dialog[open]"))
+      workspace.current?.focus({ preventScroll: true });
+  }, [page, run?.id]);
   function navigate(p: string) {
     stopPlayback();
     setRun(null);
@@ -406,6 +417,9 @@ function App() {
     <Studio.Provider
       value={{ s, go, start, resume, send, busy, cookieSettings }}
     >
+      <button className="skip" onClick={() => workspace.current?.focus()}>
+        {t("Skip to content")}
+      </button>
       <aside>
         <Brand />
         <nav>
@@ -461,7 +475,13 @@ function App() {
           </div>
         </div>
       </aside>
-      <main className="workspace" key={s.account.id + s.language}>
+      <main
+        ref={workspace}
+        tabIndex={-1}
+        aria-label={sectionName}
+        className="workspace"
+        key={s.account.id + s.language}
+      >
         <div className="canvas">
           {s.services.sponsor && (
             <p className="notice">Sponsor · {s.services.sponsor}</p>

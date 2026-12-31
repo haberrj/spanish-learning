@@ -74,9 +74,16 @@ class FixtureAI(BaseHTTPRequestHandler):
 
 
 def check(playwright, password, base):
+    # Full Chromium in CI uses the real browser permission system. The optional
+    # headless-shell binary has no permission UI, so it requires a test adapter.
+    shell = os.getenv("RUMBO_TEST_SHELL") == "1"
+    flags = ["--use-fake-device-for-media-stream"]
+    if shell:
+        flags.append("--use-fake-ui-for-media-stream")
     browser = playwright.chromium.launch(
         executable_path=os.getenv("CHROMIUM_BIN") or None,
-        args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+        channel=None if shell else "chromium",
+        args=flags,
     )
     p = browser.new_page(
         reduced_motion="reduce", viewport={"width": 1366, "height": 920}
@@ -84,12 +91,35 @@ def check(playwright, password, base):
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.set_default_timeout(10000)
+    accessibility = p.context.new_cdp_session(p)
+    accessibility.send("Accessibility.enable")
+
+    def check_screen_reader(route):
+        # Inspect Chromium's accessibility tree, independently of the visible DOM.
+        expect(p).to_have_title(route + " · Rumbo")
+        expect(p.get_by_role("main", name=route, exact=True)).to_be_visible()
+        nodes = accessibility.send("Accessibility.getFullAXTree")["nodes"]
+        exposed = [
+            (node["role"]["value"], node.get("name", {}).get("value", ""))
+            for node in nodes
+            if not node["ignored"]
+        ]
+        for item in (
+            ("main", route),
+            ("button", "Settings"),
+            ("button", "Skip to content"),
+        ):
+            assert item in exposed, (route, item)
+        assert any(role == "heading" and text.strip() for role, text in exposed)
+        assert not any(role == "button" and not text.strip() for role, text in exposed)
+
     # Provide repeatable microphone input in CI. No external speech requests.
     p.add_init_script("""if (navigator.mediaDevices) {
       const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.micStreams=[];
       navigator.mediaDevices.getUserMedia=async (opts)=>{
-        if(window.blockMic)throw new DOMException("Test denied","NotAllowedError");
+        window.micUserGesture=navigator.userActivation.isActive;
+        if(window.shellDenied)throw new DOMException("Test denied","NotAllowedError");
         const stream=await open(opts);
         window.micStreams.push(stream);
         return stream;
@@ -157,13 +187,27 @@ def check(playwright, password, base):
     p.get_by_label("Your response").fill("reservamos")
     click("Submit and continue")
     assert p.evaluate("micStreams.length === 0")
-    p.evaluate("window.blockMic=true")
+    # Exercise the actual Chromium permission gate before granting the microphone.
+    permission = (
+        "async () => (await navigator.permissions.query({name:'microphone'})).state"
+    )
+    assert p.evaluate(permission) == "prompt"
+    p.context.grant_permissions([], origin=base)
+    if shell:
+        p.evaluate("window.shellDenied=true")
+    assert p.evaluate(permission) == "denied"
     click("Enable microphone")
     expect(p.get_by_role("alert")).to_contain_text("Microphone access is blocked")
-    p.evaluate("window.blockMic=false")
+    assert p.evaluate("micUserGesture && !micStreams.length")
+    if shell:
+        p.evaluate("window.shellDenied=false")
+    p.context.grant_permissions(["microphone"], origin=base)
+    assert p.evaluate(permission) == "granted"
     click("Enable microphone")
     expect(p.get_by_role("button", name="Speak", exact=True)).to_be_visible()
-    assert p.evaluate("micStreams.length === 1 && !micStreams[0].active")
+    assert p.evaluate(
+        "micUserGesture && micStreams.length === 1 && !micStreams[0].active"
+    )
     click("Speak")
     expect(p.get_by_label("Your response")).to_have_value("reservamos")
     assert p.evaluate(
@@ -243,6 +287,24 @@ def check(playwright, password, base):
     expect(p.get_by_text("Saved", exact=True)).to_be_visible()
     click("Verbs")
     expect(p.get_by_role("heading", name="Conjugation")).to_be_visible()
+    p.get_by_role("combobox", name="Verb", exact=True).select_option("hacer")
+    p.get_by_role("combobox", name="Tense", exact=True).select_option("Future")
+    p.get_by_label("yo · hacer").fill("haré")
+    click("Check form")
+    expect(p.get_by_text("Correct", exact=True)).to_be_visible()
+    click("Phrases")
+    expect(p.get_by_text("¿Puedes hablar un poco más despacio?")).to_be_visible()
+    click("Show meaning")
+    expect(p.get_by_text("Can you speak a little more slowly?")).to_be_visible()
+    click("Next phrase")
+    expect(p.get_by_text("Can you say it again?")).to_have_count(0)
+    click("Save phrase")
+    expect(p.get_by_text("1 card added")).to_be_visible()
+    click("Save all 8")
+    expect(p.get_by_text("7 cards added")).to_be_visible()
+    click("Cards")
+    p.get_by_role("combobox", name="Deck", exact=True).select_option("Conversation")
+    expect(p.get_by_text("¿Lo puedes decir otra vez?")).to_be_visible()
     click("Listening")
     click("Classes")
     click("Manage")
@@ -275,11 +337,17 @@ def check(playwright, password, base):
     click("Today")
     p.get_by_role("button", name="Today", exact=True).focus()
     p.keyboard.press("Tab")
-    expect(p.get_by_role("button", name="Practice", exact=True)).to_be_focused()
+    expect(
+        p.get_by_role("navigation").get_by_role("button", name="Practice", exact=True)
+    ).to_be_focused()
     p.keyboard.press("Enter")
-    expect(p.get_by_role("button", name="Practice", exact=True)).to_have_attribute(
-        "aria-current", "page"
-    )
+    expect(
+        p.get_by_role("navigation").get_by_role("button", name="Practice", exact=True)
+    ).to_have_attribute("aria-current", "page")
+    expect(p.get_by_role("main")).to_be_focused()
+    p.get_by_role("button", name="Skip to content").focus()
+    p.keyboard.press("Enter")
+    expect(p.get_by_role("main")).to_be_focused()
     findings = []
     p.evaluate(Path("frontend/node_modules/axe-core/axe.min.js").read_text())
     for theme in ("dark", "light"):
@@ -303,6 +371,7 @@ def check(playwright, password, base):
         ):
             click(page)
             p.locator("main h1").first.wait_for()
+            check_screen_reader(page)
             violations = p.evaluate(
                 """async()=> (await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}})).violations.map(v=>[v.id,v.nodes.slice(0,15).map(n=>[n.target,n.failureSummary])])"""
             )
@@ -385,6 +454,7 @@ def check(playwright, password, base):
     for route in ("Today", "Settings", "Conversation", "Trainers", "Classes"):
         click(route)
         p.locator("main h1").first.wait_for()
+        check_screen_reader(route)
         issues = p.evaluate(
             """async()=> (await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}})).violations.map(v=>v.id)"""
         )
@@ -449,7 +519,7 @@ def check(playwright, password, base):
     click("Send")
     expect(p.get_by_text("¿Qué plato preparaste?")).to_be_visible()
     p.get_by_text("Live voice", exact=False).first.click()
-    click("Speak")
+    p.locator("details[open]").get_by_role("button", name="Speak", exact=True).click()
     expect(p.get_by_text("Listening…", exact=True)).to_be_visible()
     click("Interrupt")
     assert p.evaluate("micStreams.every(s=>!s.active)")

@@ -3,6 +3,7 @@ import { api, Field, RecordData, useStudio } from "./core";
 
 export type Row = RecordData;
 const ui: Record<string, string[]> = {
+  "Skip to content": ["Saltar al contenido", "דילוג לתוכן"],
   Today: ["Hoy", "היום"],
   Practice: ["Práctica", "תרגול"],
   Lessons: ["Lecciones", "שיעורים"],
@@ -112,7 +113,9 @@ export function useArea(section: string) {
       done?.(r);
       info(
         r.added != null
-          ? r.added + " cards added"
+          ? r.added === 1
+            ? "1 card added"
+            : r.added + " cards added"
           : r.conflicts?.length
             ? "A newer review was kept."
             : "Saved",

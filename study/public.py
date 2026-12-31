@@ -89,7 +89,7 @@ RESPONSES = {
     "summary": SUMMARY,
     "metrics": SUMMARY
     + " cohorts:list progression:list skills:list completion:list providers:list routes:list mail:list pending:int conversion:estimate churned:count reliability:estimate",
-    "area/training": "cards:list verbs:object",
+    "area/training": "cards:list verbs:object phrases:object",
     "area/classes": "schools:list rooms:list students:list memberships:list assignments:list courses:list catalog:list enrolled:list slots:list orders:list",
     "area/help": "announcements:list cases:list ideas:list",
     "area/moderation": "listings:list reviews:list orders:list",

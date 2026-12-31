@@ -266,6 +266,31 @@ class PlatformTests(TestCase):
         Account.objects.filter(pk=self.student.pk).update(last_step=-1)
         self.post("/login", username="student", password="Example-1234567", otp=code)
 
+    def test_phrase_decks_and_irregular_forms(self):
+        material = self.area("training")
+        self.assertIn("diré", material["verbs"]["decir"][3].split())
+        self.assertIn("pondríamos", material["verbs"]["poner"][4].split())
+        phrases = material["phrases"]
+        examples = set()
+        for topic, rows in phrases.items():
+            lines = []
+            for term, sense, es, en in rows:
+                self.assertTrue(all(x.strip() for x in (term, sense, es, en)))
+                self.assertNotIn(es, examples)
+                examples.add(es)
+                lines.append(es + "\t" + en)
+            text = "\n".join(lines)
+            self.assertEqual(
+                self.post("import", deck=topic, tsv=text)["added"], len(rows)
+            )
+            self.assertEqual(self.post("import", deck=topic, tsv=text)["added"], 0)
+        self.assertEqual(len(examples), 48)
+        self.assertEqual(len(self.area("training")["cards"]), 48)
+        self.post("/language", language="he")
+        self.assertEqual(
+            self.area("training"), {"phrases": {}, "cards": [], "verbs": {}}
+        )
+
     def test_personal_deck_idempotent_sync(self):
         self.post("import", deck="phrases", tsv="bad\nrow", status=400)
         for i in [1, 0]:
@@ -950,7 +975,7 @@ class PlatformTests(TestCase):
                         self.assertEqual(len(set(q["choices"])), 3)
                         self.assertIn(q["answers"][0], q["passage"])
         for tenses in VERBS.values():
-            self.assertEqual([len(x.split()) for x in tenses], [6, 6, 6])
+            self.assertEqual([len(x.split()) for x in tenses], [6, 6, 6, 6, 6])
 
     def test_subscription_entitlements_end_on_cancellation(self):
         from .budget import premium

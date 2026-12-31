@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Audio,
   Field,
   Title,
   useStudio,
@@ -9,6 +10,7 @@ import {
   skills,
 } from "./core";
 import {
+  type Act,
   download,
   Form,
   Input,
@@ -126,12 +128,103 @@ export function Daily() {
     </div>
   );
 }
+type Phrase = [string, string, string, string];
+function Phrases({
+  topics,
+  act,
+  waiting,
+}: {
+  topics: Record<string, Phrase[]>;
+  act: Act;
+  waiting: boolean;
+}) {
+  const [topic, select] = useState(Object.keys(topics)[0]);
+  const [index, setIndex] = useState(0);
+  const [show, reveal] = useState(false);
+  const rows = topics[topic];
+  const [term, sense, example, translation] = rows[index];
+  function move(i: number) {
+    setIndex(i);
+    reveal(false);
+  }
+  return (
+    <section className="card stack">
+      <h2>Everyday Spanish</h2>
+      <Field
+        label="Situation"
+        value={topic}
+        options={Object.keys(topics)}
+        onChange={(v) => {
+          select(v);
+          move(0);
+        }}
+      />
+      <div aria-live="polite" aria-atomic="true" className="stack">
+        <small>
+          {index + 1} of {rows.length}
+        </small>
+        <h3 lang="es">{term}</h3>
+        <p lang="es">{example}</p>
+        {show && (
+          <div lang="en">
+            <b>{sense}</b>
+            <p>{translation}</p>
+          </div>
+        )}
+      </div>
+      <div className="row">
+        <Audio key={example} text={example} />
+        <button aria-expanded={show} onClick={() => reveal(!show)}>
+          {show ? "Hide meaning" : "Show meaning"}
+        </button>
+        <button
+          className="light"
+          onClick={() => move((index + 1) % rows.length)}
+        >
+          Next phrase
+        </button>
+      </div>
+      <div className="row">
+        <button
+          className="light"
+          disabled={waiting}
+          onClick={() =>
+            act("import", { deck: topic, tsv: example + "\t" + translation })
+          }
+        >
+          Save phrase
+        </button>
+        <button
+          className="light"
+          disabled={waiting}
+          onClick={() =>
+            act("import", {
+              deck: topic,
+              tsv: rows.map(([, , es, en]) => es + "\t" + en).join("\n"),
+            })
+          }
+        >
+          Save all {rows.length}
+        </button>
+      </div>
+      <small>Saved sentences appear in Cards under “{topic}”.</small>
+    </section>
+  );
+}
+
 function Verbs({ verbs }: { verbs: Row }) {
+  const { s } = useStudio();
   const [verb, set] = useState("hablar"),
     [tense, change] = useState("Present"),
     [person, next] = useState(0),
     [result, show] = useState("");
-  const tenses = ["Present", "Preterite", "Imperfect"];
+  const tenses = [
+    "Present",
+    "Preterite",
+    "Imperfect",
+    "Future",
+    "Conditional",
+  ].slice(0, verbs[verb].length);
   const forms = verbs[verb][tenses.indexOf(tense)].split(" ");
   const people = [
     "yo",
@@ -141,6 +234,9 @@ function Verbs({ verbs }: { verbs: Row }) {
     "vosotros",
     "ellos / ustedes",
   ];
+  // Keep the entire reference table, but practise the plural address used locally.
+  const persons =
+    s.prefs.dialect === "es-ES" ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 5];
   return (
     <section className="card stack">
       <h2>Conjugation</h2>
@@ -181,7 +277,7 @@ function Verbs({ verbs }: { verbs: Row }) {
       <button
         className="light"
         onClick={() => {
-          next((person + 1) % 6);
+          next(persons[(persons.indexOf(person) + 1) % persons.length]);
           show("");
         }}
       >
@@ -268,11 +364,11 @@ function Culture() {
 }
 export function Trainers() {
   const { s } = useStudio();
-  const { data, act, notice } = useArea("training");
+  const { data, act, notice, waiting } = useArea("training");
   const tabs = [
     "Cards",
     "Listening",
-    ...(s.language === "es" ? ["Verbs"] : []),
+    ...(s.language === "es" ? ["Verbs", "Phrases"] : []),
   ];
   const [tab, set] = useState(tabs[0]),
     [deck, select] = useState("All"),
@@ -419,6 +515,11 @@ export function Trainers() {
         </div>
       ) : tab === "Listening" ? (
         <Culture />
+      ) : tab === "Phrases" ? (
+        data.phrases &&
+        Object.keys(data.phrases).length > 0 && (
+          <Phrases topics={data.phrases} act={act} waiting={waiting} />
+        )
       ) : (
         data.verbs && <Verbs verbs={data.verbs} />
       )}

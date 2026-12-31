@@ -60,7 +60,53 @@ VERBS = {
         "dije dijiste dijo dijimos dijisteis dijeron",
         "decía decías decía decíamos decíais decían",
     ],
+    "seguir": [
+        "sigo sigues sigue seguimos seguís siguen",
+        "seguí seguiste siguió seguimos seguisteis siguieron",
+        "seguía seguías seguía seguíamos seguíais seguían",
+    ],
+    "andar": [
+        "ando andas anda andamos andáis andan",
+        "anduve anduviste anduvo anduvimos anduvisteis anduvieron",
+        "andaba andabas andaba andábamos andabais andaban",
+    ],
+    "querer": [
+        "quiero quieres quiere queremos queréis quieren",
+        "quise quisiste quiso quisimos quisisteis quisieron",
+        "quería querías quería queríamos queríais querían",
+    ],
+    "venir": [
+        "vengo vienes viene venimos venís vienen",
+        "vine viniste vino vinimos vinisteis vinieron",
+        "venía venías venía veníamos veníais venían",
+    ],
+    "poner": [
+        "pongo pones pone ponemos ponéis ponen",
+        "puse pusiste puso pusimos pusisteis pusieron",
+        "ponía ponías ponía poníamos poníais ponían",
+    ],
+    "saber": [
+        "sé sabes sabe sabemos sabéis saben",
+        "supe supiste supo supimos supisteis supieron",
+        "sabía sabías sabía sabíamos sabíais sabían",
+    ],
 }
+
+# Keep the original three paradigms in order for existing clients.
+_FUTURE_STEMS = {
+    "tener": "tendr",
+    "hacer": "har",
+    "poder": "podr",
+    "decir": "dir",
+    "querer": "querr",
+    "venir": "vendr",
+    "poner": "pondr",
+    "saber": "sabr",
+}
+for verb, forms in VERBS.items():
+    stem = _FUTURE_STEMS.get(verb, verb)
+    for endings in ("é ás á emos éis án", "ía ías ía íamos íais ían"):
+        forms.append(" ".join(stem + ending for ending in endings.split()))
 
 
 def cards(a):
