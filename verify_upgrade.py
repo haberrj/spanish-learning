@@ -4,6 +4,8 @@ import os
 import tempfile
 
 import django
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
@@ -14,6 +16,13 @@ def verify():
     executor = MigrationExecutor(connection)
     before = [("study", "0002_ai_watchdog")]
     executor.migrate(before)
+    call_command("verify_release", before_migrate=True)
+    try:
+        call_command("verify_release")
+    except CommandError as error:
+        assert "migrations do not match" in str(error)
+    else:
+        raise AssertionError("A partially migrated database was accepted")
     historical = executor.loader.project_state(before).apps
     student = historical.get_model("auth", "User").objects.create(username="upgrade")
 
@@ -45,6 +54,7 @@ def verify():
     )
     executor = MigrationExecutor(connection)
     executor.migrate(executor.loader.graph.leaf_nodes())
+    call_command("verify_release")
     from study.models import Attempt, Conversation, Note, Profile, Run
 
     profile = Profile.objects.get()

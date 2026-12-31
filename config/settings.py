@@ -1,11 +1,16 @@
-import json
 import os
 from pathlib import Path
 
 import dj_database_url
 
+from . import deployment
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.environ["SECRET_KEY"]
+ENVIRONMENT = os.getenv("RUMBO_ENV", "development")
+_credential = deployment.source(ENVIRONMENT)
+SECRET_KEY = _credential("SECRET_KEY")
+if not SECRET_KEY:
+    raise ValueError("Set SECRET_KEY in the application credentials.")
 DEBUG = os.getenv("DEBUG") == "1"
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
 CSRF_TRUSTED_ORIGINS = list(filter(None, os.getenv("TRUSTED_ORIGINS", "").split(",")))
@@ -48,8 +53,8 @@ TEMPLATES = [
     }
 ]
 DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR}/rumbo.sqlite3",
+    "default": dj_database_url.parse(
+        _credential("DATABASE_URL") or f"sqlite:///{BASE_DIR}/rumbo.sqlite3",
         conn_max_age=60,
         conn_health_checks=True,
     )
@@ -83,23 +88,22 @@ REST_FRAMEWORK = {
 }
 AI_URL = os.getenv("AI_URL", "https://api.openai.com/v1").rstrip("/")
 AI_MODEL = os.getenv("AI_MODEL", "")
-AI_KEY = os.getenv("AI_KEY", "")
+AI_KEY = _credential("AI_KEY", "")
 TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL", "")
 NEWS_FEEDS = os.getenv("NEWS_FEEDS", "").split()
 SPEECH_MODEL = os.getenv("SPEECH_MODEL", "")
 SPEECH_VOICE = os.getenv("SPEECH_VOICE", "alloy")
 
-# Credentials stay in the process environment. The database only names providers.
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
+# Only the server reads credentials. The database only names providers.
+OPENAI_API_KEY = _credential("OPENAI_API_KEY", "")
+MISTRAL_API_KEY = _credential("MISTRAL_API_KEY", "")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "").rstrip("/")
-AI_EXTRA_PROVIDERS = os.getenv("AI_EXTRA_PROVIDERS", "")
+AI_EXTRA_PROVIDERS = _credential("AI_EXTRA_PROVIDERS", "")
 
 CONSENT_VERSION = 1
-ENVIRONMENT = os.getenv("RUMBO_ENV", "development")
-DATA_KEYS = list(filter(None, os.getenv("DATA_KEYS", "").split(",")))
+DATA_KEYS = list(filter(None, _credential("DATA_KEYS", "").split(",")))
 SITE_URL = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
-FEATURES = dict(json.loads(os.getenv("FEATURES") or "{}"))
+FEATURES = deployment.flags(os.getenv("FEATURES"))
 EMAIL_BACKEND = os.getenv(
     "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
 )
@@ -107,14 +111,14 @@ EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1") == "1"
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_HOST_PASSWORD = _credential("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.getenv("FROM_EMAIL", "studio@localhost")
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 FILE_UPLOAD_MAX_MEMORY_SIZE = 9 * 1024 * 1024
 SESSION_COOKIE_SAMESITE = CSRF_COOKIE_SAMESITE = "Lax"
 SECURE_REFERRER_POLICY = "same-origin"
-SECRET_KEY_FALLBACKS = list(filter(None, os.getenv("OLD_SECRET_KEYS", "").split(",")))
+SECRET_KEY_FALLBACKS = list(filter(None, _credential("OLD_SECRET_KEYS", "").split(",")))
 if ENVIRONMENT not in ("development", "staging", "production"):
     raise ValueError("Invalid environment")
 if ENVIRONMENT != "development":
@@ -155,13 +159,13 @@ AUTHENTICATION_BACKENDS = ["study.accounts.Authentication"]
 FREE_CALLS = int(os.getenv("FREE_CALLS", "80"))
 PREMIUM_CALLS = int(os.getenv("PREMIUM_CALLS", "80"))
 AUDIO_REGION = os.getenv("AUDIO_REGION", "")
-AUDIO_KEY = os.getenv("AUDIO_KEY", "")
+AUDIO_KEY = _credential("AUDIO_KEY", "")
 AUDIO_LOCALES = os.getenv("AUDIO_LOCALES", "").split()
 AUDIO_RATE = os.getenv("AUDIO_RATE", "")
 VIDEO_ORIGIN = os.getenv("VIDEO_ORIGIN", "")
 CURRENCIES = os.getenv("CURRENCIES", "").lower().split()
-STRIPE_KEY = os.getenv("STRIPE_KEY", "")
-STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_KEY = _credential("STRIPE_KEY", "")
+STRIPE_WEBHOOK_SECRET = _credential("STRIPE_WEBHOOK_SECRET", "")
 PREMIUM_PRICE = os.getenv("PREMIUM_PRICE", "")
 COMMISSION_BPS = os.getenv("COMMISSION_BPS", "")
 MERCHANT = os.getenv("MERCHANT", "")

@@ -86,6 +86,8 @@ jobs:
           RUMBO_IMAGE: rumbo:check
         run: |
           docker compose --env-file .env.example -f deploy.yml --profile monitoring config -q
+          RUMBO_SECRET_PATH="$PWD/.env.example" docker compose --env-file .env.example -f deploy.yml -f deploy.secrets.yml config -q
+          bash -n scripts/deploy.sh
           docker run --rm --network none rumbo:check python -c "from study.monitor import Monitor; assert not Monitor().alerted"
       - name: Verify the runtime as the service user
         run: |
@@ -95,7 +97,9 @@ jobs:
             sh -ec '
               test "$(id -u)" -ne 0
               python -c "import psycopg, zoneinfo; zoneinfo.ZoneInfo(\"Europe/Berlin\")"
+              python manage.py verify_release --before-migrate
               python manage.py migrate --noinput
+              python manage.py verify_release
               python manage.py check
               python manage.py shell -c "from study.voice import builtin_voice; print(len(builtin_voice(\"Hola\", \"es-MX\")))"
               python manage.py studio_worker --once

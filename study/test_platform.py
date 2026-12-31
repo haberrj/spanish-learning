@@ -1,9 +1,13 @@
 import hashlib
 import hmac
 import json
+import os
+import tempfile
 import time
 import uuid
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -14,7 +18,9 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -815,6 +821,59 @@ class PlatformTests(TestCase):
         self.login(self.student)
         self.post("erase", confirm="DELETE", current="Example-1234567")
         self.assertFalse(Account.objects.filter(pk=self.student.pk).exists())
+
+    def test_environment_bound_credentials_and_feature_flags(self):
+        from config.deployment import flags, source
+        from study.platform import enabled
+
+        settings = dict(
+            RUMBO_ENV="staging",
+            SECRET_KEY=uuid.uuid4().hex,
+            DATA_KEYS=Fernet.generate_key().decode(),
+            DATABASE_URL="postgresql://test@localhost/test",
+        )
+        with tempfile.TemporaryDirectory() as root:
+            filename = Path(root) / "credentials.json"
+            filename.write_text(json.dumps(settings))
+            with patch.dict(
+                os.environ, {"RUMBO_SECRETS_FILE": str(filename)}, clear=True
+            ):
+                read = source("staging")
+                self.assertEqual(read("DATA_KEYS"), settings["DATA_KEYS"])
+                self.assertNotIn("SECRET_KEY", os.environ)
+                with self.assertRaisesRegex(ValueError, "different environment"):
+                    source("production")
+                filename.write_text(json.dumps({**settings, "DEBUG": "1"}))
+                with self.assertRaisesRegex(ValueError, "Invalid credential"):
+                    source("staging")
+                filename.write_text(json.dumps(settings))
+                os.environ["SECRET_KEY"] = uuid.uuid4().hex
+                with self.assertRaisesRegex(ValueError, "inline"):
+                    source("staging")
+        for raw in ('{"registration":1}', '{"ads":101}', '{"billing":"false"}', "[]"):
+            with self.assertRaises(ValueError):
+                flags(raw)
+        allowed = []
+        for percent in (0, 25, 50, 100):
+            with self.settings(FEATURES=flags(json.dumps({"billing": percent}))):
+                allowed.append(enabled("billing", self.student))
+                self.assertEqual(allowed[-1], enabled("billing", self.student))
+                self.assertFalse(enabled("billing"))
+        self.assertEqual(allowed, sorted(allowed))
+        self.assertEqual((allowed[0], allowed[-1]), (False, True))
+
+    def test_release_refuses_unknown_migrations_and_incorrect_keys(self):
+        output = StringIO()
+        self.post("/note", text="Private canary note")
+        call_command("verify_release", stdout=output)
+        self.assertNotIn("Private canary note", output.getvalue())
+        with self.settings(DATA_KEYS=[Fernet.generate_key().decode()]):
+            with self.assertRaisesRegex(CommandError, "DATA_KEYS"):
+                call_command("verify_release", before_migrate=True, stdout=output)
+        MigrationRecorder(connection).record_applied("study", "9999_future")
+        for before in (True, False):
+            with self.assertRaisesRegex(CommandError, "unknown"):
+                call_command("verify_release", before_migrate=before, stdout=output)
 
     def test_health_page_and_ready_signal(self):
         self.client.logout()
