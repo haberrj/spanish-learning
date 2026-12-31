@@ -811,6 +811,48 @@ class PlatformTests(TestCase):
         )
         self.assertFalse(jobs.run_one())
 
+    @patch("study.voice.httpx.stream")
+    def test_voice_responses_fallback_usage_and_refusal(self, stream):
+        self.post("privacy", ai=True, audio=True)
+        primary = AIModel.objects.create(
+            model="first", provider="default", protocol="chat"
+        )
+        fallback = AIModel.objects.create(
+            model="second", provider="default", protocol="responses"
+        )
+        TaskRoute.objects.filter(pk="conversation").update(
+            mode="custom", primary=primary, fallback=fallback
+        )
+        chat = self.post("/chat", mode="Follow")
+
+        def turn():
+            response = self.client.post(
+                "/api/v1/live", dict(id=chat["id"], message="Hola"), format="json"
+            )
+            return [json.loads(chunk) for chunk in response.streaming_content]
+
+        fake = stream.return_value.__enter__.return_value
+        fake.iter_lines.side_effect = [
+            [],
+            [
+                'data: {"type":"response.output_text.delta","delta":"Hola."}',
+                'data: {"type":"response.completed","response":{"status":"completed","usage":{"total_tokens":25}}}',
+            ],
+            ['data: {"type":"response.refusal.delta","delta":"Refusal"}'],
+        ]
+        lines = turn()
+        self.assertEqual(lines[-1]["chat"]["turns"][-1]["text"], "Hola.")
+        self.assertEqual(Usage.objects.get(role="fallback").tokens, 25)
+        self.assertTrue(stream.call_args.kwargs["json"]["stream"])
+        self.assertFalse(stream.call_args.kwargs["json"]["store"])
+        self.assertNotIn("text", stream.call_args.kwargs["json"])
+        TaskRoute.objects.filter(pk="conversation").update(
+            primary=fallback, fallback=primary
+        )
+        self.assertIn("error", turn()[-1])
+        self.assertEqual(stream.call_count, 3)
+        self.assertEqual(len(Conversation.objects.get().turns), 3)
+
     @override_settings(AI_MODEL="fixture")
     @patch("study.voice.httpx.stream")
     def test_stream_and_interruption(self, stream):

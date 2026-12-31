@@ -25,13 +25,16 @@ export function Tutor() {
     [autoplay, play] = useState(false),
     [summary, end] = useState(false);
   const [caption, showCaption] = useState(""),
-    [live, setLive] = useState(false);
+    [live, setLive] = useState(false),
+    [micKey, resetMic] = useState(0),
+    [openVoice, showVoice] = useState(false);
   const active = useRef<AbortController | null>(null);
   function interrupt() {
     active.current?.abort();
     active.current = null;
     stopPlayback();
     setLive(false);
+    resetMic((key) => key + 1);
     showCaption("");
   }
   useEffect(
@@ -68,6 +71,7 @@ export function Tutor() {
         reply = "";
       while (true) {
         const { value, done } = await reader.read();
+        if (control.signal.aborted) return;
         if (done) break;
         buffer += value;
         const lines = buffer.split("\n");
@@ -133,6 +137,7 @@ export function Tutor() {
     stopPlayback();
     if (chat?.context.temporary) send("chat", { id: chat.id, delete: true });
     setChat(undefined);
+    showVoice(false);
     end(false);
     set("");
     record(false);
@@ -318,7 +323,13 @@ export function Tutor() {
             s.account.options.audio &&
             chat.mode !== "News" &&
             !summary && (
-              <details>
+              <details
+                onToggle={(event) => {
+                  const open = event.currentTarget.open;
+                  showVoice(open);
+                  if (!open) interrupt();
+                }}
+              >
                 <summary>Live voice · captions &amp; spoken replies</summary>
                 <small>
                   Speak to send immediately. Uses your conversation route and AI
@@ -326,7 +337,9 @@ export function Tutor() {
                   extraction.
                 </small>
                 <div className="row">
-                  {!live && <RecordVoice onText={talk} />}
+                  {!live && openVoice && (
+                    <RecordVoice key={micKey} onText={talk} />
+                  )}
                   <button onClick={interrupt}>Interrupt</button>
                 </div>
               </details>
@@ -355,13 +368,22 @@ export function Tutor() {
               />
               <div className="row spread">
                 <div className="row">
-                  <RecordVoice
-                    onText={(t) => {
-                      set(t);
-                      record(true);
+                  {!openVoice && (
+                    <RecordVoice
+                      onText={(t) => {
+                        set(t);
+                        record(true);
+                      }}
+                    />
+                  )}
+                  <button
+                    className="light"
+                    onClick={() => {
+                      interrupt();
+                      showVoice(false);
+                      end(true);
                     }}
-                  />
-                  <button className="light" onClick={() => end(true)}>
+                  >
                     Wrap up
                   </button>
                 </div>

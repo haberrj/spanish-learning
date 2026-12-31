@@ -250,12 +250,21 @@ def chunks(user, chat, message):
     )
     key = uuid.uuid4()
     for role, model in (("primary", plan.primary), ("fallback", plan.fallback)):
-        if not model or model.protocol != "chat" or model.provider not in available:
+        if (
+            not model
+            or model.protocol not in ("chat", "responses")
+            or model.provider not in available
+        ):
             break
         provider = available[model.provider]
         path, kwargs = request_for(model, payload)
-        kwargs["json"].pop("response_format")
-        kwargs["json"].update(stream=True, stream_options={"include_usage": True})
+        body = kwargs["json"]
+        body["stream"] = True
+        if model.protocol == "responses":
+            body.pop("text")
+        else:
+            body.pop("response_format")
+            body["stream_options"] = {"include_usage": True}
         row = watchdog.reserve(
             user, plan.task, model, role, key, needs_review=False, payload=payload
         )
@@ -278,26 +287,58 @@ def chunks(user, chat, message):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        if size:
+                        if size and model.protocol == "chat":
                             row.success = True
                             row.failure = ""
                             return
                         break
                     event = json.loads(data)
-                    watchdog.meter(row, model, event.get("usage"))
-                    for choice in event.get("choices", []):
-                        if choice.get("finish_reason") == "content_filter" or choice[
-                            "delta"
-                        ].get("refusal"):
-                            raise watchdog.Unavailable(
-                                "The provider declined this turn."
+                    if model.protocol == "responses":
+                        kind = event.get("type")
+                        if kind == "response.completed":
+                            final = event["response"]
+                            watchdog.meter(row, model, final.get("usage"))
+                            if size and final.get("status") == "completed":
+                                row.success = True
+                                row.failure = ""
+                                return
+                            break
+                        if kind in (
+                            "response.refusal.delta",
+                            "response.refusal.done",
+                            "response.incomplete",
+                        ):
+                            row.failure = (
+                                "refused" if "refusal" in kind else "incomplete"
                             )
-                        delta = choice["delta"].get("content") or ""
-                        size += len(delta)
-                        if size > 2000:
+                            raise watchdog.Unavailable(
+                                "The provider did not complete this turn."
+                            )
+                        if kind in ("error", "response.failed"):
                             raise ValueError()
-                        if delta:
-                            yield delta
+                        if kind != "response.output_text.delta":
+                            continue
+                        delta = event["delta"]
+                    else:
+                        watchdog.meter(row, model, event.get("usage"))
+                        parts = []
+                        for choice in event.get("choices", []):
+                            if choice.get(
+                                "finish_reason"
+                            ) == "content_filter" or choice["delta"].get("refusal"):
+                                row.failure = "refused"
+                                raise watchdog.Unavailable(
+                                    "The provider declined this turn."
+                                )
+                            if choice.get("finish_reason") == "length":
+                                raise ValueError()
+                            parts.append(choice["delta"].get("content") or "")
+                        delta = "".join(parts)
+                    if not isinstance(delta, str) or size + len(delta) > 2000:
+                        raise ValueError()
+                    if delta:
+                        size += len(delta)
+                        yield delta
         except (
             httpx.HTTPError,
             ValueError,

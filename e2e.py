@@ -33,6 +33,14 @@ class FixtureAI(BaseHTTPRequestHandler):
             result = {"text": "Grabé un mensaje."}
         elif self.path == "/v1/chat/completions" and data["model"] == "local-tutor":
             message = json.loads(data["messages"][-1]["content"])["message"]
+            if data.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(
+                    b'data: {"choices":[{"delta":{"content":"Muy bien."}}]}\n\ndata: [DONE]\n\n'
+                )
+                return
             reply = (
                 "¿Te gusta cocinar?"
                 if message == "Start the conversation."
@@ -440,6 +448,17 @@ def check(playwright, password, base):
     p.get_by_label("Message").fill("Ayer cocino una sopa.")
     click("Send")
     expect(p.get_by_text("¿Qué plato preparaste?")).to_be_visible()
+    p.get_by_text("Live voice", exact=False).first.click()
+    click("Speak")
+    expect(p.get_by_text("Listening…", exact=True)).to_be_visible()
+    click("Interrupt")
+    assert p.evaluate("micStreams.every(s=>!s.active)")
+    click("Speak")
+    expect(p.get_by_text("Listening…", exact=True)).to_be_visible()
+    p.wait_for_timeout(900)
+    click("Stop")
+    expect(p.get_by_text("Muy bien.", exact=True)).to_be_visible()
+    click("Interrupt")
     click("Wrap up")
     expect(p.get_by_text("Cociné una sopa.")).to_be_visible()
     p.goto(base + "/admin/study/usage/")
