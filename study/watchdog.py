@@ -13,7 +13,7 @@ from django.utils import timezone
 from .budget import allowance, ceiling, estimate, spent
 from .models import Account, AIModel, Protocol, Task, TaskRoute, Usage
 from .packs import account, language
-from .platform import enqueue
+from .platform import enqueue, trace_usage
 from .providers import ProviderRefusal, parse_output, providers, request_for
 
 
@@ -231,6 +231,7 @@ def dispatch(user, plan, payload, check, *, request_id=None, review=False):
                 2_000_000_000, int((time.monotonic() - started) * 1000)
             )
             row.save()
+            trace_usage(row)
     if not plan.primary:
         raise Unavailable("This task has no enabled AI model.")
     raise Unavailable("No valid AI response. Please retry or use guided practice.")

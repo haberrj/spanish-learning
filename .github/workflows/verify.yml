@@ -79,6 +79,14 @@ jobs:
           node-version: "24"
       - name: Build runtime
         run: docker build -t rumbo:check .
+      - name: Validate hosted services including the optional monitor
+        env:
+          ENV_FILE: .env.example
+          PORT: "8100"
+          RUMBO_IMAGE: rumbo:check
+        run: |
+          docker compose --env-file .env.example -f deploy.yml --profile monitoring config -q
+          docker run --rm --network none rumbo:check python -c "from study.monitor import Monitor; assert not Monitor().alerted"
       - name: Verify the runtime as the service user
         run: |
           docker run --rm --network none \

@@ -5,9 +5,11 @@ from django.conf import settings
 from django.db import connection
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncMonth
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
+from django.shortcuts import render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.views.decorators.cache import never_cache
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -34,18 +36,28 @@ def worker_ok():
     ).exists()
 
 
+@never_cache
 def health(request, check):
     if check == "live":
         return JsonResponse({"live": True})
+    if check not in ("ready", "status"):
+        raise Http404
     try:
         connection.ensure_connection()
-        ok = worker_ok()
-        return JsonResponse(
-            {"database": True, "worker": ok},
-            status=503 if check == "ready" and not ok else 200,
-        )
+        components = {"database": True, "worker": worker_ok()}
     except Exception:
-        return JsonResponse({"database": False, "worker": False}, status=503)
+        components = {"database": False, "worker": False}
+    ready = all(components.values())
+    if check == "status" and "text/html" in request.headers.get("Accept", ""):
+        return render(
+            request,
+            "status.html",
+            {**components, "ready": ready, "checked": timezone.now()},
+        )
+    return JsonResponse(
+        components,
+        status=200 if ready or (check == "status" and components["database"]) else 503,
+    )
 
 
 def reliability(rows):

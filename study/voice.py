@@ -25,7 +25,7 @@ from .acoustics import cues
 from .learning import prefs
 from .models import AIModel, Conversation, Task
 from .packs import account, owned, pack, track
-from .platform import limit, number, require, string
+from .platform import limit, number, request_trace, require, string, trace_usage
 from .providers import providers, request_for
 
 
@@ -225,9 +225,10 @@ def pronunciation(request):
     finally:
         row.latency_ms = int(1000 * (time.monotonic() - started))
         row.save()
+        trace_usage(row)
 
 
-def chunks(user, chat, message):
+def chunks(user, chat, message, trace=None):
     plan = watchdog.route(Task.CONVERSATION)
     available = providers()
     cfg = prefs(track(user))
@@ -355,6 +356,7 @@ def chunks(user, chat, message):
         finally:
             row.latency_ms = int(1000 * (time.monotonic() - start))
             row.save()
+            trace_usage(row, trace)
         if size:
             break
     raise watchdog.Unavailable("Live replies unavailable. Use Send to retry normally.")
@@ -371,6 +373,9 @@ def live(request):
     message = string(request.data, "message", 3000)
     require(len(chat.turns) <= 120 and chat.mode != "News")
 
+    # WSGI consumes this iterator after middleware has returned.
+    trace = request_trace.get()
+
     def emit():
         from rest_framework.exceptions import ValidationError
 
@@ -378,7 +383,7 @@ def live(request):
 
         try:
             reply = ""
-            for delta in chunks(user, chat, message):
+            for delta in chunks(user, chat, message, trace):
                 reply += delta
                 yield json.dumps({"delta": delta}) + "\n"
             result = tutor.respond(

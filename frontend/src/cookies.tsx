@@ -16,6 +16,7 @@ export function CookieFooter({ open }: { open: () => void }) {
         Cookie settings
       </button>
       <a href="/about/#cookies">Privacy &amp; cookies</a>
+      <a href="/health/status">Service status</a>
     </footer>
   );
 }

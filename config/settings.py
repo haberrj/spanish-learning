@@ -192,3 +192,14 @@ LOGGING = {
         ]
     },
 }
+
+# Only the explicitly selected fields in study.platform enter this stream.
+REQUEST_TRACING = (
+    os.getenv("REQUEST_TRACING", "1" if ENVIRONMENT != "development" else "0") == "1"
+)
+LOGGING["handlers"]["traces"] = {"class": "logging.StreamHandler"}
+LOGGING["loggers"]["rumbo.trace"] = {
+    "handlers": ["traces"],
+    "level": "INFO",
+    "propagate": False,
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Service status · Rumbo</title>
+  <style>
+    :root {color-scheme:light dark; font: 110%/1.5 system-ui}
+    main {max-width:32rem; margin:9vh auto; padding:1rem}
+    h1 {font-family:Georgia,serif; font-weight:normal}
+    dl div {display:flex; flex-wrap:wrap; gap:.3rem; justify-content:space-between; border-top:1px solid; padding:.75rem 0}
+    dd {margin:0; font-weight:bold}
+    footer {margin-top:2rem}
+  </style>
+</head>
+<body>
+<main>
+  <a href="/">Rumbo</a>
+  <h1>Service status</h1>
+  <p>{% if ready %}Web and background services are available.{% else %}Service is limited. Some actions may be delayed.{% endif %}</p>
+  <dl>
+    <div><dt>Web server</dt><dd>Available</dd></div>
+    <div><dt>Database</dt><dd>{% if database %}Available{% else %}Unavailable{% endif %}</dd></div>
+    <div><dt>Background jobs</dt><dd>{% if worker %}Running{% elif database %}No recent heartbeat{% else %}Unknown{% endif %}</dd></div>
+  </dl>
+  <footer>Checked <time datetime="{{ checked|date:'c' }}">{{ checked|date:"Y-m-d H:i:s T" }}</time> · <a href="/health/status">Refresh</a></footer>
+</main>
+</body>
+</html>

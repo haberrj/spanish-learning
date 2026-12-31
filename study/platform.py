@@ -1,8 +1,11 @@
 """Small reusable helpers. No learner or provider payloads in metrics or audit records."""
 
 import hashlib
+import json
+import logging
 import time
 import uuid
+from contextvars import ContextVar
 
 from django.conf import settings
 from django.db import DatabaseError, transaction
@@ -92,13 +95,35 @@ def limit(scope, identity, maximum, seconds=600):
         row.save(update_fields=["count"])
 
 
+# Trace IDs are opaque and issued locally. Never accept incoming correlation
+# values or arbitrary provider messages as log fields.
+request_trace = ContextVar("rumbo_trace", default=None)
+trace_log = logging.getLogger("rumbo.trace")
+
+
+def trace_usage(row, trace=None):
+    trace = trace or request_trace.get()
+    if trace and settings.REQUEST_TRACING:
+        trace_log.info(
+            json.dumps(
+                dict(
+                    trace=trace,
+                    span="provider",
+                    operation=str(row.request_id),
+                    task=row.purpose,
+                    role=row.role,
+                    ok=row.success,
+                    ms=row.latency_ms,
+                )
+            )
+        )
+
+
 class Guard:
     def __init__(self, get_response):
         self.get_response = get_response
 
-    def __call__(self, request):
-        start = time.monotonic()
-        trace = uuid.uuid4().hex
+    def dispatch(self, request):
         if request.method == "POST" and request.path in (
             "/admin/login/",
             "/api/login",
@@ -110,12 +135,22 @@ class Guard:
                 return JsonResponse(
                     {"detail": "Please wait before retrying."}, status=429
                 )
-        if (
-            request.path.startswith("/api/")
-            and int(request.META.get("CONTENT_LENGTH") or "0") > 9 * 1024 * 1024
-        ):
-            return JsonResponse({"detail": "File too large."}, status=413)
-        response = self.get_response(request)
+        if request.path.startswith("/api/"):
+            size = request.META.get("CONTENT_LENGTH") or "0"
+            if len(size) > 20 or not size.isascii() or not size.isdecimal():
+                return JsonResponse({"detail": "Invalid file length."}, status=400)
+            if int(size) > 9 * 1024 * 1024:
+                return JsonResponse({"detail": "File too large."}, status=413)
+        return self.get_response(request)
+
+    def __call__(self, request):
+        start = time.monotonic()
+        trace = uuid.uuid4().hex
+        token = request_trace.set(trace)
+        try:
+            response = self.dispatch(request)
+        finally:
+            request_trace.reset(token)
         response["X-Request-ID"] = trace
         response["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         response["Content-Security-Policy"] = (
@@ -126,6 +161,19 @@ class Guard:
             match = request.resolver_match
             route = (match.route if match else "unmatched")[:100]
             ms = int((time.monotonic() - start) * 1000)
+            if settings.REQUEST_TRACING:
+                trace_log.info(
+                    json.dumps(
+                        dict(
+                            trace=trace,
+                            span="http",
+                            route=route,
+                            status=response.status_code,
+                            ms=ms,
+                            streaming=response.streaming,
+                        )
+                    )
+                )
             try:
                 with transaction.atomic():
                     metric, _ = Metric.objects.get_or_create(

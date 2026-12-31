@@ -73,9 +73,9 @@ def execute(job):
             .exclude(failure="pending")
             .count()
             >= 5
-            or Job.objects.filter(
-                state="failed", created__gte=now - timedelta(days=1)
-            ).exists()
+            or Job.objects.filter(state="failed", created__gte=now - timedelta(days=1))
+            .exclude(kind="alert")
+            .exists()
         ):
             enqueue(
                 "failures-" + now.strftime("%Y%m%d%H"),
@@ -86,7 +86,13 @@ def execute(job):
     if kind == "alert":
         if not settings.ALERT_EMAIL:
             raise RuntimeError("Alert destination unavailable")
-        send_mail("Rumbo operations", payload["reason"], None, [settings.ALERT_EMAIL])
+        if (
+            send_mail(
+                "Rumbo operations", payload["reason"], None, [settings.ALERT_EMAIL]
+            )
+            != 1
+        ):
+            raise RuntimeError("Alert delivery failed")
         return
     if kind == "meeting":
         slot = Slot.objects.filter(

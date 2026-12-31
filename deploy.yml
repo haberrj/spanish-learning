@@ -25,3 +25,21 @@ services:
       interval: 20s
       timeout: 8s
       retries: 5
+  # Independent of the application, queue and DB. Can run on a separate host.
+  monitor:
+    profiles: ["monitoring"]
+    image: ${RUMBO_IMAGE:?Set tested image by digest}
+    command: ["python", "-m", "study.monitor"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      RUMBO_ENV: ${RUMBO_ENV}
+      SITE_URL: ${SITE_URL}
+      FROM_EMAIL: ${FROM_EMAIL:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}

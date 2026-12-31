@@ -19,7 +19,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from . import jobs, voice
+from . import jobs, monitor, voice
 from .models import (
     Account,
     AIModel,
@@ -816,6 +816,118 @@ class PlatformTests(TestCase):
         self.post("erase", confirm="DELETE", current="Example-1234567")
         self.assertFalse(Account.objects.filter(pk=self.student.pk).exists())
 
+    def test_health_page_and_ready_signal(self):
+        self.client.logout()
+        ready = self.client.get("/health/ready")
+        self.assertEqual(ready.status_code, 503)
+        self.assertEqual(ready.json(), {"database": True, "worker": False})
+        self.assertIn("no-store", ready["Cache-Control"])
+        html = self.client.get("/health/status", HTTP_ACCEPT="text/html")
+        self.assertContains(html, "No recent heartbeat")
+        self.assertNotContains(html, "student")
+        jobs.schedule()
+        self.assertEqual(self.client.get("/health/ready").status_code, 200)
+        self.assertContains(
+            self.client.get("/health/status", HTTP_ACCEPT="text/html"), "Running"
+        )
+        Job.objects.filter(kind="heartbeat").update(
+            due=timezone.now() - timedelta(minutes=6)
+        )
+        self.assertEqual(self.client.get("/health/ready").status_code, 503)
+        self.assertEqual(self.client.get("/health/live").status_code, 200)
+        self.assertEqual(self.client.get("/health/unknown").status_code, 404)
+
+    @patch("study.monitor.notify")
+    @patch("study.monitor.httpx.get")
+    def test_independent_monitor_probes_alerts_and_recovery(self, get, notify):
+        url = "https://studio.example.org"
+        get.return_value = httpx.Response(503, json={"database": True, "worker": False})
+        problem = monitor.probe(url)
+        self.assertEqual(problem, "worker heartbeat missing")
+        self.assertFalse(get.call_args.kwargs["follow_redirects"])
+        get.return_value = httpx.Response(
+            503, json={"database": False, "worker": False}
+        )
+        self.assertEqual(monitor.probe(url), "database unavailable")
+        get.return_value = httpx.Response(200, content=b"unrelated page")
+        self.assertEqual(monitor.probe(url), "readiness endpoint unavailable")
+        get.side_effect = httpx.TimeoutException("provider details")
+        self.assertEqual(monitor.probe(url), "readiness endpoint unavailable")
+        get.side_effect = None
+        get.return_value = httpx.Response(200, json={"database": True, "worker": True})
+        self.assertEqual(monitor.probe(url), "ready")
+        m = monitor.Monitor()
+        m.observe(problem, 0)
+        m.observe("ready", 60)
+        m.observe(problem, 120)
+        notify.assert_not_called()
+        m.observe(problem, 180)
+        m.observe(problem, 240)
+        notify.assert_called_once_with(problem)
+        m.observe(problem, 3780)
+        self.assertEqual(notify.call_count, 2)
+        m.observe("ready", 3840)
+        m.observe("ready", 3900)
+        self.assertEqual(notify.call_count, 3)
+        notify.assert_called_with("ready")
+
+    @override_settings(REQUEST_TRACING=True)
+    def test_trace_keeps_only_route_template_and_timing(self):
+        from .platform import request_trace
+
+        with self.assertLogs("rumbo.trace", level="INFO") as logs:
+            response = self.client.get(
+                "/api/v1/area/help?private=SECRET", HTTP_X_REQUEST_ID="EXTERNAL"
+            )
+        record = json.loads(logs.records[0].getMessage())
+        self.assertEqual(
+            set(record), {"span", "trace", "route", "ms", "status", "streaming"}
+        )
+        self.assertEqual(record["trace"], response["X-Request-ID"])
+        self.assertEqual(record["route"], "api/v1/area/<slug:section>")
+        self.assertNotIn("SECRET", str(record))
+        self.assertNotIn("EXTERNAL", str(record))
+        self.assertIsNone(request_trace.get())
+
+    @override_settings(ALERT_EMAIL="ops@example.org")
+    def test_operational_alerts_are_deduplicated_and_redacted(self):
+        from .watchdog import reserve
+
+        self.post("privacy", ai=True, audio=True)
+        self.post("budget", value="1")
+        target = AIModel(model="local", provider="default", audio_rate=1)
+        for seconds in (48, 1):
+            reserve(
+                self.student.user,
+                "transcription",
+                target,
+                "primary",
+                uuid.uuid4(),
+                needs_review=False,
+                payload={"seconds": seconds},
+            )
+        alerts = Job.objects.filter(kind="alert")
+        self.assertEqual(alerts.count(), 1)
+        self.assertEqual(alerts.get().payload, {"reason": "AI budget at 80%"})
+        checker = Job(kind="check", payload={})
+        for i in range(5):
+            Usage.objects.create(
+                user=self.student.user,
+                model="private-model",
+                purpose="speech",
+                failure="connection",
+            )
+        jobs.execute(checker)
+        jobs.execute(checker)
+        self.assertEqual(alerts.count(), 2)
+        for job in alerts:
+            jobs.execute(job)
+        self.assertEqual(len(mail.outbox), 2)
+        for message in mail.outbox:
+            self.assertEqual(message.to, ["ops@example.org"])
+            self.assertNotIn("student", message.body)
+            self.assertNotIn("private-model", message.body)
+
     def test_scheduler_dedupe_and_retry(self):
         jobs.schedule()
         before = Job.objects.count()
@@ -894,8 +1006,16 @@ class PlatformTests(TestCase):
                 "/api/v1/live", dict(id=chat["id"], message="Hola"), format="json"
             )
 
-        result = open_stream()
-        lines = [json.loads(i) for i in result.streaming_content]
+        with (
+            self.settings(REQUEST_TRACING=True),
+            self.assertLogs("rumbo.trace", level="INFO") as logs,
+        ):
+            result = open_stream()
+            lines = [json.loads(i) for i in result.streaming_content]
+        spans = [json.loads(record.getMessage()) for record in logs.records]
+        self.assertEqual({r["trace"] for r in spans}, {result["X-Request-ID"]})
+        self.assertEqual({r["span"] for r in spans}, {"http", "provider"})
+        self.assertNotIn("Hola", str(spans))
         self.assertEqual(lines[0]["delta"], "Hola.")
         self.assertEqual(lines[1]["chat"]["turns"][-1]["text"], "Hola.")
         response.iter_lines.return_value = [
