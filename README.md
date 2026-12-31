@@ -1,6 +1,8 @@
 # Rumbo
 
-A self-hosted Spanish learning studio for individual accounts. Django owns the learner history, grades and review schedule. A React and TypeScript client provides the dashboard, exercises, audio controls, conversations and progress reports.
+A self-hosted language studio for learners, teachers and schools. Spanish is the default and Hebrew is a starter pack. Django owns the learner history, grades and review schedule. A React and TypeScript client provides the dashboard, exercises, audio controls, conversations and progress reports.
+
+See [ticket coverage and remaining checks](docs/backlog.md), the [deployment and recovery guide](docs/operations.md) and [security policy](SECURITY.md). Existing installations should back up and follow the upgrade steps before the first rebuild. The sensitive-field migration is one-way.
 
 ## First launch
 
@@ -18,11 +20,19 @@ The generator creates a private `.env` and preserves an existing one. If you alr
 
 Compose uses a new project named `rumbo`, a private PostgreSQL service, and a web server bound to the local machine. The old Flask quiz volume is left alone. All 1,017 vocabulary rows are carried forward. The previous database's shared attempts lack learner IDs, so there is no automatic conversion to individual proficiency.
 
+## New web features
+
+- In **Settings**, choose a language, theme, interface locale and optional AI or microphone permissions. These permissions start off. Existing users need to opt in again. Manage MFA, spending limits and sessions here.
+- In **Trainers**, study verb forms, listen to regional passages and create personal flashcards. Use Anki plain text with one tab between front and back. The offline page downloads the current lesson pack and up to 500 cards.
+- In **Classes**, learners review invitations and course listings. Assign the Django permission study.teach to unlock Manage and Studio. A separate moderator approves listings. Registration, payments and advertising are disabled by default.
+- In **Help**, send private support requests or suggest features. Grant study.analytics to view **Operations**, study.support to answer tickets and study.moderate to handle reviews and listings.
+- Compose now starts a worker. For local development run python manage.py studio_worker in another terminal. Configure SMTP before enabling email registration. The public notices are at /about/.
+
 ## Try a session
 
 1. Set a target, starting band, interests, dialect, tutor style and daily XP goal in **Settings**. For Puerto Rican Spanish choose **Puerto Rico**. Device voice availability varies.
 2. Open **Level tests**. Choose placement, quick check, full assessment, challenge or single skill. A new test replaces any paused test. Resume an unfinished test from Today. For a first check without a microphone, choose a reading or writing skill test.
-3. In **Lessons**, choose a band and explore one of 32 original scenarios. Practice reading for meaning, listening without a transcript, writing or speaking. The guided question bank reuses scenarios and is intentionally small.
+3. In **Lessons**, choose Pre-A1 through C2 and explore the guided scenarios. Practice reading for meaning, listening without a transcript, writing or speaking. The assessment bank is separate from lessons.
 4. Use **Practice** for vocabulary in either direction, journaling, personalized AI exercises and review. Tap **Too easy**, **Just right** or **Too hard** after practice to adjust that skill. The buttons are optional.
 5. In **Conversation**, enter a topic or leave it blank. Try “más despacio”, “too easy” or “this is too challenging”. These requests change the current conversation. Adjust persistent defaults in Settings. Wrap up for corrections or choose immediate feedback.
 6. Review weak topics, earlier answers, test results and skill changes in **Progress**. Save corrections and teacher notes in **My library** to reuse them as writing prompts. The export includes full activity, preferences, notes and saved chats.
@@ -85,8 +95,8 @@ For additional compatible providers, set `AI_EXTRA_PROVIDERS` to a single-line J
 - Each call must pass task-specific checks. For example, generated reading questions need three distinct choices. Grades require an integer from 0 to 4, a reliability flag and an explanation. These checks cannot guarantee correct Spanish or a fair grade.
 - **Fallback** is optional. The Watchdog can try one selected backup after a connection problem, timeout, HTTP 408, 429, 5xx or malformed output. Authentication failures, explicit refusals and exhausted local quotas stop the request. Network inactivity times out after 35 seconds per attempt.
 - **Reviewer** is optional for open CEFR answers. It gets the same question, answer and rubric for a blind second grade. Both scores must match exactly. A missing, invalid or disputed grade leaves the question open with XP and level unchanged. Failure of an optional chat correction or memory suggestion still lets the learner read the tutor’s reply.
-- Set each learner’s daily allowance under **Admin → Profiles**. Every provider call counts, including failed attempts, backups, reviewers and audio. A limit of zero blocks all server AI calls. Provider charges may apply. Configure monetary limits with your provider.
-- The [usage report](http://localhost:8000/admin/study/usage/) groups the filtered calls by task, provider and model. Open a row to see the request ID linking a primary attempt with a backup or review. Estimates cover only calls with both token counts and both configured rates. Audio billing, caching and provider discounts can differ. The report stores operational metadata without prompts, replies, recordings or API keys.
+- Set each learner’s daily allowance under **Admin → Profiles**. Every provider call counts, including failed attempts, backups, reviewers and audio. A limit of zero blocks all server AI calls. Provider charges may apply. Set per-account USD limits under Accounts and configure provider-side limits as well.
+- The [usage report](http://localhost:8000/admin/study/usage/) groups the filtered calls by task, provider and model. Open a row to see the request ID linking a primary attempt with a backup or review. Estimates use configured token or audio rates. Caching, discounts and actual invoices can differ. The report stores operational metadata without prompts, replies, recordings or API keys.
 
 ### Local model with Ollama
 
@@ -102,20 +112,20 @@ Register `ollama`, `qwen2.5:7b` and **Chat Completions · JSON** in Admin. Choos
 ### Voice and data handling
 
 - Microphone access requires localhost or HTTPS and browser permission. Turn-based voice input uses browser speech recognition by default, which may rely on a remote service. Browser speech synthesis uses an available Spanish voice. If the device lacks support, configure the corresponding provider model.
-- With server transcription, recordings are capped at one minute in the UI and 8 MB in the API. Audio passes to the provider and is not retained by Rumbo. Speech assessment uses the transcript and cannot grade pronunciation. Voice input can be re-recorded before submission.
+- With server transcription, recordings are capped at one minute in the UI and 8 MB in the API. Audio passes to the provider and is not retained by Rumbo. Transcript grading covers wording. The separate read-aloud option requires an approved audio model and dialect. Voice input can be re-recorded before submission.
 - A backup or reviewer may receive the same data as the primary model. Conversation can include preferences, recent turns, confirmed memories and selected story data. Separate chat correction calls include the latest message, level, dialect and explanation language. Separate memory extraction receives only the latest message. Each provider has its own data handling terms.
 - Persistent tutor memory starts off. Enable it in Settings. Suggestions remain pending until approved under **My library → Tutor memory**. Edit or delete memories there. Only the 15 most recently updated confirmed entries are included.
 - Temporary chats skip saved history, personal memories, skill observations and XP. They use transient database rows for multi-turn context. Finish or sign out to remove them. Abandoned rows are cleared at the next state load after 24 hours of inactivity. Clearing saved chats retains XP, skill statistics and independently saved notes.
 
 ### Current events
 
-Add a published HTTPS link, title, source summary and timestamp in **Admin → Stories**. Alternatively set `NEWS_FEEDS` to a space-separated list of trusted HTTPS RSS or Atom URLs, recreate the web container and run
+Add a published HTTPS link, title, source summary and timestamp in **Admin → Stories**. Alternatively set both NEWS_FEEDS and NEWS_RIGHTS to a space-separated list of trusted HTTPS RSS or Atom URLs, recreate the web container and run
 
 ```sh
 docker compose exec web python manage.py refresh_news
 ```
 
-Run that command periodically from your scheduler if desired. Only dated headlines from the last seven days appear in **Current events**. The conversation links to the original source. AI summaries and corrections may contain errors.
+The worker runs the feed refresh hourly. Only dated headlines from the last seven days appear in **Current events**. The conversation links to the original source. AI summaries and corrections may contain errors.
 
 ## How progress works
 
@@ -147,6 +157,7 @@ Rebuild and collect static files after UI changes. For Vite development, start D
 python manage.py check
 python manage.py makemigrations --check --dry-run
 python manage.py test
+python verify_upgrade.py
 pip install playwright
 python -m playwright install chromium
 python e2e.py
